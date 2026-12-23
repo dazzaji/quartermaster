@@ -1,0 +1,7 @@
+# Your own limits, dates, readings and builds stay on your Mac.
+/usage-policy.json
+/dates.json
+/data/
+/build/
+__pycache__/
+.DS_Store

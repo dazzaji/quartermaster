@@ -1,0 +1,8 @@
+[
+  { "id": "weekly-reset", "name": "Use weekly reset", "count": 1, "canMark": true, "resetFor": "claude",
+    "due": "2026-12-24T23:59:00-08:00", "action": "Use the weekly reset.", "tip": "Use it in Settings.", "remind": ["5d", "3d", "2d", "1d", "0d"] },
+  { "id": "promo", "name": "Double usage ends", "due": "2027-01-03T16:00:00-08:00", "action": "Double usage ends.", "remind": ["1d", "0d"] },
+  { "id": "credit", "name": "Bonus credit ends", "due": "2027-01-08T23:59:00-08:00", "action": "Bonus credit ends.", "tip": "Unused credit does not roll over.", "remind": ["1d"] },
+  { "id": "model-resets", "name": "Use {n} model resets", "nameOne": "Use 1 model reset", "count": 3, "canMark": true, "resetFor": "fable",
+    "due": "2027-03-08T23:59:00-08:00", "action": "Model resets expire.", "tip": "Use them in Settings.", "remind": ["7d", "1d"] }
+]

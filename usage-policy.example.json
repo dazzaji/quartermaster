@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "claude": 80,
+  "codex": 80,
+  "reserve": 2,
+  "model_limits": {},
+  "task_caps": {},
+  "exceptions": {}
+}
