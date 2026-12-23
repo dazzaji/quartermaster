@@ -154,4 +154,4 @@ Both reports could change in a later version of either program. If so, you will 
 
 ## License
 
-[Apache License 2.0](LICENSE)
+Copyright 2026 Dazza Greenwood. Licensed under the [Apache License 2.0](LICENSE).
