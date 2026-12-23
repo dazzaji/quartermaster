@@ -151,3 +151,7 @@ Both reports could change in a later version of either program. If so, you will 
 ## Work on it
 
 `widget/` holds the Swift app, `usage-check` is one Python file with no dependencies, and `tests/run.sh` runs everything. The tests open a separate copy of the widget for about 30 seconds, with made-up numbers and no alerts.
+
+## License
+
+[Apache License 2.0](LICENSE)
