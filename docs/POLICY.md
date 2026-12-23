@@ -33,7 +33,7 @@ usage-check --check claude --model claude-opus-5-6
 usage-check --check codex --task nightly-review
 ```
 
-`ok` exits with 0 and `hold` with 3. A reading is shared for one minute so that many agents checking together don't overload the provider. `--fresh` skips that. Anything missing, unreadable or invalid is a `hold`, never a guess. An unknown task name is a `hold` too, so a typo can't pick the wrong limit.
+`ok` exits with 0 and `hold` with 3. A reading is shared for one minute so that many agents checking together don't overload the provider. `--fresh` skips that. Anything missing, unreadable or invalid is a `hold`, never a guess. An unknown task name is a `hold` too, so a typo can't pick the wrong limit. So is a vague model name such as `best`: give the full name, for example `claude-opus-5-6`.
 
 ## An exception
 
@@ -56,9 +56,11 @@ The first Codex check remembers your credit balance. If the balance changes late
 
 The checker can't see whether paid extra usage is on. Check that in your account settings.
 
+If a Claude check ever reports a cost, Claude checks stop until you run `usage-check --resume-claude`. Update Claude Code first.
+
 ## Rules that make it work
 
-1. **Only the owner changes limits**, approves exceptions, accepts a credit change or uses a reset.
+1. **Only the owner changes limits**, approves exceptions, accepts a credit change, resumes stopped checks or uses a reset.
 2. **A reset is not permission.** Unused allowance is not a reason to start more work.
 3. **When in doubt, stop.** A failed check means pause and tell the owner.
 4. **Subscription only.** Never fall back to an API key or paid credits to get around a hold.

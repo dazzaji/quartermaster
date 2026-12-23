@@ -12,7 +12,7 @@ let folder = ProcessInfo.processInfo.environment["USAGE_WIDGET_HOME"].map { URL(
   ?? (Bundle.main.bundlePath.hasSuffix(".app") ? Bundle.main.bundleURL.deletingLastPathComponent() : URL(fileURLWithPath: NSHomeDirectory() + "/UsageWidget"))
 let dataDir = folder.appendingPathComponent("data"), quiet = dataDir.appendingPathComponent("empty")
 
-struct Saved: Codable { var expanded = false; var x: Double?; var top: Double?; var used: [String: Int] = [:]; var shown: [String] = []; var levels: [String: Int] = [:]; var installed = Date(); var claudeStopped = false; var welcomed = false; var signInAlerted = false
+struct Saved: Codable { var expanded = false; var x: Double?; var top: Double?; var used: [String: Int] = [:]; var shown: [String] = []; var levels: [String: Int] = [:]; var installed = Date(); var welcomed = false; var signInAlerted = false
   // Added later, so optional: an older saved file must still load.
   var remind: [String: [String]]? = nil; var remindHour: Int? = nil }
 
@@ -34,6 +34,10 @@ final class Model: ObservableObject {
     reloadDates()
   }
   func save() { if let d = try? JSONEncoder().encode(saved) { try? d.write(to: file, options: .atomic) } }
+  // Shared with usage-check, so if either one stops Claude checks, both do.
+  private let stopFile = dataDir.appendingPathComponent("claude-stopped")
+  var claudeStopped: Bool { FileManager.default.fileExists(atPath: stopFile.path) }
+  func stopClaude(_ on: Bool) { if on { try? Data().write(to: stopFile) } else { try? FileManager.default.removeItem(at: stopFile); claudeFail = nil } }
   func reloadDates() { do { dates = try loadDates(folder.appendingPathComponent("dates.json")); datesBroken = false } catch { datesBroken = true } }
 
   // A reading counts as current only while recent and before its own reset.
@@ -48,14 +52,14 @@ final class Model: ObservableObject {
     return   // the test copy sets its own readings
     #else
     guard !busy else { return }; busy = true; reloadDates(); hasClaude = tool("claude") != nil; hasCodex = tool("codex") != nil
-    let skip = saved.claudeStopped, wantClaude = hasClaude, wantCodex = hasCodex
+    let skip = claudeStopped, wantClaude = hasClaude, wantCodex = hasCodex
     DispatchQueue.global(qos: .utility).async {
       var c: Result<ClaudeReading, Error>?; let g = DispatchGroup()
       if wantClaude && !skip { g.enter(); DispatchQueue.global(qos: .utility).async { c = Result { try readClaude(cwd: quiet) }; g.leave() } }
       let x = wantCodex ? Result { try readCodex(cwd: quiet) } : nil; g.wait()
       DispatchQueue.main.async { self.now = Date(); self.busy = false
         switch c { case .success(let r)?: self.claude = r; self.claudeFail = nil; self.saved.signInAlerted = false
-          case .failure(let e)?: self.claudeFail = e as? ReadError ?? .other("Claude Code could not be started."); if case .spent = self.claudeFail! { self.saved.claudeStopped = true }
+          case .failure(let e)?: self.claudeFail = e as? ReadError ?? .other("Claude Code could not be started."); if case .spent = self.claudeFail! { self.stopClaude(true) }
           case nil: self.claudeFail = wantClaude ? .spent : nil; if !wantClaude { self.claude = nil } }
         switch x { case .success(let r)?: self.codex = r; self.codexFail = nil; case .failure(let e)?: self.codexFail = e as? ReadError ?? .other("Codex could not be started."); case nil: self.codex = nil; self.codexFail = nil }
         self.save(); self.alerts() } } 
@@ -91,7 +95,7 @@ final class Model: ObservableObject {
       return Banner(title: "\(n) limit reached", text: limitAdvice(k, items, now: now) ?? m!.resets.map { "Resets \(stamp($0, "EEE MMM d, h:mm a"))." } ?? "No reset is available.", tone: .bad, icon: "exclamationmark.triangle.fill") }
     if claudeNow == nil, let f = claudeFail { switch f {
       case .signIn: return Banner(title: "Sign in to Claude Code again", text: "Its sign-in ended, so Claude usage can’t be read.", tone: .warn, icon: "person.crop.circle.badge.exclamationmark")
-      case .spent: return Banner(title: "Claude checks stopped", text: "A check used some of your allowance, so the widget stopped checking.", tone: .warn, icon: "hand.raised.fill")
+      case .spent: return Banner(title: "Claude checks stopped", text: "A check used some of your allowance. After updating Claude Code, choose Resume Claude Checks from the ••• menu.", tone: .warn, icon: "hand.raised.fill")
       case .other(let w): return Banner(title: "Can’t read Claude usage", text: w + " Trying again every 10 minutes.", tone: .warn, icon: "exclamationmark.circle.fill") } }
     if codexNow == nil, let f = codexFail { var w = "Codex could not report usage."; if case .other(let x) = f { w = x }
       return Banner(title: "Can’t read Codex usage", text: w + " Trying again every 10 minutes.", tone: .warn, icon: "exclamationmark.circle.fill") }
@@ -217,8 +221,9 @@ final class App: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
   func toggle() { m.saved.expanded.toggle(); if !m.saved.expanded { m.showAll = false }; m.save() }
   func menu() -> NSMenu { let n = NSMenu(); n.autoenablesItems = false
     func add(_ t: String, _ s: Selector) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; n.addItem(i) }
-    add("Check Now", #selector(check)); add(m.saved.expanded ? "Show Less" : "Show Details", #selector(flip)); add("Reminders…", #selector(remind)); add("Send a Test Alert", #selector(test)); add("Open Widget Folder", #selector(openFolder)); n.addItem(.separator()); add("Quit Until Next Login", #selector(quit)); return n }
+    add("Check Now", #selector(check)); if m.claudeStopped { add("Resume Claude Checks", #selector(resume)) }; add(m.saved.expanded ? "Show Less" : "Show Details", #selector(flip)); add("Reminders…", #selector(remind)); add("Send a Test Alert", #selector(test)); add("Open Widget Folder", #selector(openFolder)); n.addItem(.separator()); add("Quit Until Next Login", #selector(quit)); return n }
   @objc func check() { m.refresh() }; @objc func flip() { toggle() }; @objc func quit() { NSApp.terminate(nil) }; @objc func openFolder() { NSWorkspace.shared.open(folder) }
+  @objc func resume() { m.stopClaude(false); m.refresh() }
   @objc func remind() { reminders.show(m) }
   @objc func test() { m.post("Usage Widget test alert", "Alerts are working.") }
   func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler h: @escaping (UNNotificationPresentationOptions) -> Void) { h([.banner, .sound, .list]) }

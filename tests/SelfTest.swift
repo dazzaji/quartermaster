@@ -6,7 +6,7 @@ func selftest(_ part: String?) -> Bool {
   var bad = 0; func t(_ n: String, _ ok: Bool) { print(ok ? "ok  " : "FAIL", n); if !ok { bad += 1 } }
   let iso = ISO8601DateFormatter(); func d(_ s: String) -> Date { iso.date(from: s + "-08:00")! }
   let now = d("2026-12-21T14:40:00")
-  func cj(_ text: String, turns: Int = 0) -> Data { try! JSONSerialization.data(withJSONObject: ["num_turns": turns, "total_cost_usd": 0, "result": text]) }
+  func cj(_ text: String, turns: Int = 0, cost: Double = 0) -> Data { try! JSONSerialization.data(withJSONObject: ["num_turns": turns, "total_cost_usd": cost, "result": text]) }
   let good = "Hi\n\nCurrent week (all models): 2% used · day 1 of 7 · resets Dec 28 at 12am (America/Los_Angeles)\nCurrent week (Fable): 3.5% used · resets Dec 28 at 12am (America/Los_Angeles)\n\nx"
   let c = try! parseClaude(json: cj(good), stderr: "Warning: this sign-in ends between 2026-12-24 and 2026-12-27 (…)", now: now)
   t("Claude percent left", c.week.left == 98 && c.models.map(\.name) == ["Fable"] && c.models[0].meter.left == 96); t("weekly reset time", c.week.resets == d("2026-12-28T00:00:00")); t("Sign-in date", c.signInBy.map { stamp($0, "MMM d") } == "Dec 24")
@@ -17,7 +17,7 @@ func selftest(_ part: String?) -> Bool {
   t("Any model limits Claude reports", many.models.map(\.name) == ["Sonnet", "Opus"] && many.models.map(\.meter.used) == [20, 30] && many.session?.used == 5 && plain.models.isEmpty)
   t("Reset across new year", parseReset("Jan 4 at 3:30pm (America/Los_Angeles)", now: d("2026-12-30T10:00:00")) == d("2027-01-04T15:30:00"))
   func fails(_ data: Data, _ err: String = "") -> String { do { _ = try parseClaude(json: data, stderr: err, now: now); return "none" } catch ReadError.signIn { return "signIn" } catch ReadError.spent { return "spent" } catch { return "other" } }
-  t("Signed out", fails(cj("Not logged in · Please run /login")) == "signIn"); t("Changed report is refused", fails(cj("Something new")) == "other"); t("A paid check stops checks", fails(cj(good, turns: 1)) == "spent"); t("Empty answer", fails(Data()) == "other")
+  t("Signed out", fails(cj("Not logged in · Please run /login")) == "signIn"); t("Changed report is refused", fails(cj("Something new")) == "other"); t("A paid check stops checks", fails(cj(good, cost: 0.01)) == "spent"); t("An unbilled request is only an error", fails(cj(good, turns: 1)) == "other"); t("Empty answer", fails(Data()) == "other")
   t("99.6% used is not 0 left", Meter(used: 99.6).left == 1 && Meter(used: 100).left == 0)
   let exp = d("2026-12-25T21:30:00").timeIntervalSince1970
   let line = #"{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":35,"windowDurationMins":10080,"resetsAt":1798300000},"secondary":null},"rateLimitResetCredits":{"availableCount":1,"credits":[{"status":"available","expiresAt":\#(exp)}]}}}"#

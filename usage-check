@@ -6,6 +6,7 @@
   usage-check --check claude --model NAME  answer "ok" or "hold" for new work
   usage-check --check codex
   usage-check --set claude=80              change a limit (yours to run, not an agent's)
+  usage-check --resume-claude              start Claude checks again after they stopped themselves
 
 Exit codes: 0 ok, 3 hold, 2 wrong use. It asks the claude and codex programs for their own usage reports.
 It never reads a saved login, makes no model call and sends nothing anywhere else.
@@ -17,6 +18,8 @@ import argparse, fcntl, json, os, re, selectors, shutil, subprocess, sys, tempfi
 ROOT = Path(os.environ.get("USAGE_WIDGET_HOME") or Path(__file__).resolve().parent)
 POLICY, DATA = ROOT / "usage-policy.json", ROOT / "data"
 PROVIDERS = ("claude", "codex")
+NO_MODEL = "usage-check-only"  # not a real model: the report needs none, and a request that slipped through would fail unbilled
+FAMILIES = ("opus", "sonnet", "haiku", "fable")
 FRESH = 60  # seconds a reading is shared, so many agents checking at once ask the provider only once
 
 
@@ -162,20 +165,29 @@ def parse_claude(text):
     return r
 
 
+def stopped():
+    return DATA / "claude-stopped"  # shared with the widget
+
+
 def read_claude():
+    if stopped().exists():
+        raise Problem("Claude checks are stopped, because one of them used some of your allowance. The owner can run --resume-claude after updating Claude Code")
     exe, env = program("claude")
     quiet = DATA / "empty"
     quiet.mkdir(parents=True, exist_ok=True)
     try:
         p = subprocess.run([exe, "-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config",
-                            "--setting-sources", ""], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, cwd=quiet, env=env)
+                            "--setting-sources", "", "--model", NO_MODEL], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, cwd=quiet, env=env)
         out = json.loads(p.stdout)
     except subprocess.TimeoutExpired:
         raise Problem("Claude Code took too long to answer")
     except (OSError, ValueError):
         raise Problem("Claude Code gave no usable answer. Open it and check you are signed in")
-    if out.get("num_turns") or out.get("total_cost_usd"):
-        raise Problem("the check itself used some of your allowance. Stop using it and tell the owner")
+    if out.get("total_cost_usd") or out.get("modelUsage"):
+        stopped().touch()
+        raise Problem("the check itself used some of your allowance, so Claude checks are now stopped")
+    if out.get("num_turns") or out.get("is_error"):
+        raise Problem("this version of Claude Code could not report usage. Update it, and check you are signed in")
     return parse_claude(str(out.get("result") or ""))
 
 
@@ -268,16 +280,26 @@ def credits_changed(balance, accept=False):
     return str(known) != str(balance)
 
 
+def model_words(model, known):
+    """The model families named by the agent. Vague names such as "best" could hide a model's own limit."""
+    name = "opus sonnet" if model.lower() == "opusplan" else model.lower()
+    words = {w for w in (*FAMILIES, *known) if w in name} | set(re.findall(r"claude-([a-z]+)", name))
+    if not words:
+        raise Problem(f'can\'t tell which Claude model "{model}" is. Give its full name, for example claude-opus-5-6')
+    return words
+
+
 def verdict(provider, r, policy, model=None):
     """(ok, why). Provider limits always apply; your own limits apply while the policy is on."""
     name = provider.title()
     windows = [("weekly", r["weekly"], policy["limits"][provider])]
     if provider == "claude":
+        words = model_words(model or "", [*r["models"], *policy["model_limits"]])
         for m, used in r["models"].items():
-            if model and m in model.lower():
+            if m in words:
                 windows.append((f"{m.title()} weekly", used, policy["model_limits"].get(m, policy["limits"]["claude"])))
         for m, limit in policy["model_limits"].items():  # a limit of yours for a model Claude doesn't meter separately
-            if model and m in model.lower() and m not in r["models"]:
+            if m in words and m not in r["models"]:
                 windows.append((f"weekly ({m.title()} limit)", r["weekly"], limit))
     for label, used, _ in windows + [("session", r.get("session"), None)]:
         if used is not None and used >= 100:
@@ -298,6 +320,7 @@ def main(argv=None):
     g.add_argument("--check", choices=PROVIDERS, help="may new work start?")
     g.add_argument("--set", metavar="NAME=NUMBER", help="change a limit")
     g.add_argument("--accept-credits", action="store_true", help="accept the current Codex credit balance")
+    g.add_argument("--resume-claude", action="store_true", help="start Claude checks again after they stopped themselves")
     p.add_argument("--task", help="exact name of a task in the policy")
     p.add_argument("--model", help="the Claude model that will do the work")
     p.add_argument("--fresh", action="store_true", help="ignore a reading taken in the last minute")
@@ -309,6 +332,10 @@ def main(argv=None):
             change(a.set)
         if a.set or a.policy:
             print(json.dumps(load(a.task), indent=2))
+            return 0
+        if a.resume_claude:
+            stopped().unlink(missing_ok=True)
+            print("Claude checks are on.")
             return 0
         if a.accept_credits:
             credits_changed(reading("codex", fresh=True).get("credits"), accept=True)

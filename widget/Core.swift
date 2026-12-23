@@ -58,8 +58,9 @@ func parseClaude(json: Data, stderr: String, now: Date) throws -> ClaudeReading 
   guard let j = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
     if stderr.range(of: "log ?in|sign.?in|authenticat|expired", options: [.regularExpression, .caseInsensitive]) != nil { throw ReadError.signIn }
     throw ReadError.other("Claude Code gave no answer.") }
-  // Checking must be free. If a check ever reached a model, stop checking.
-  if (j["num_turns"] as? Int ?? 0) > 0 || (j["total_cost_usd"] as? Double ?? 0) > 0 { throw ReadError.spent }
+  // Checking must be free. If a check ever used a model, stop checking.
+  if (j["total_cost_usd"] as? Double ?? 0) > 0 || !(j["modelUsage"] as? [String: Any] ?? [:]).isEmpty { throw ReadError.spent }
+  if (j["num_turns"] as? Int ?? 0) > 0 { throw ReadError.other("This version of Claude Code could not report usage. Try updating it.") }
   let text = j["result"] as? String ?? ""
   func meter(_ name: String) -> Meter? {
     guard let g = groups("^\(name): (\\d+(?:\\.\\d+)?)% used(.*)$", text).first, let u = Double(g[1]!) else { return nil }
@@ -104,9 +105,10 @@ func toolDirs() -> [String] { let extra = (try? String(contentsOf: dataDir.appen
   return extra.split(separator: "\n").map(String.init) + ["\(NSHomeDirectory())/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] }
 func tool(_ name: String) -> String? { toolDirs().map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) } }
 
+/// The check names a model that does not exist: the report needs none, and a request that slipped through would fail unbilled.
 func readClaude(cwd: URL) throws -> ClaudeReading {
   guard let t = tool("claude") else { throw ReadError.other("Claude Code was not found on this Mac.") }
-  let r = try run(t, ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""], timeout: 60, cwd: cwd)
+  let r = try run(t, ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--model", "usage-check-only"], timeout: 60, cwd: cwd)
   if r.timedOut { throw ReadError.other("Claude Code took too long to answer.") }
   return try parseClaude(json: r.out, stderr: String(decoding: r.err, as: UTF8.self), now: Date())
 }

@@ -9,7 +9,7 @@ u = importlib.util.module_from_spec(importlib.util.spec_from_loader("usage_check
 loader.exec_module(u)
 
 FAKE_CLAUDE = """#!/bin/sh
-echo x >> "$HOME/claude-runs"
+echo x >> "$HOME/claude-runs"; echo "$@" > "$HOME/claude-args"
 [ -z "$ANTHROPIC_API_KEY" ] || exit 9
 cat "$HOME/claude-answer"
 """
@@ -79,20 +79,40 @@ class Checks(Case):
 
     def test_policy_off_keeps_provider_limits(self):
         self.policy(enabled=False)
-        self.claude(week=95); self.assertEqual(self.check("claude", "--model", "x")[0], "ok")
-        self.claude(week=100); self.assertEqual(self.check("claude", "--model", "x")[0], "hold")
+        self.claude(week=95); self.assertEqual(self.check("claude", "--model", "opus")[0], "ok")
+        self.claude(week=100); self.assertEqual(self.check("claude", "--model", "opus")[0], "hold")
         self.codex(week=10, short=100); self.assertEqual(self.check("codex")[0], "hold")
 
     def test_anything_unclear_holds(self):
         for answer in ("", "not json", json.dumps({"result": "Not logged in"}), json.dumps({"result": "Current week (all models): lots"})):
             (self.d / "claude-answer").write_text(answer)
-            self.assertEqual(self.check("claude", "--model", "x")[0], "hold", answer)
-        self.claude(num_turns=1); self.assertIn("used some of your allowance", self.check("claude", "--model", "x")[1])
+            self.assertEqual(self.check("claude", "--model", "opus")[0], "hold", answer)
+        self.claude(num_turns=1); self.assertIn("could not report usage", self.check("claude", "--model", "opus")[1])
         (self.d / "codex-answer").write_text('{"id":2,"error":{"message":"no"}}\n'); self.assertEqual(self.check("codex")[0], "hold")
         self.codex(); self.claude()
         for text in ("", "{}", "[]", '{"enabled":"yes","claude":80,"codex":60}', '{"enabled":true,"claude":800,"codex":60}', '{"enabled":true,"claude":true,"codex":60}'):
             u.POLICY.write_text(text); self.assertEqual(self.check("codex")[0], "hold", text)
         u.POLICY.unlink(); self.assertEqual(self.check("codex")[0], "hold")
+
+    def test_a_charge_happens_at_most_once(self):
+        runs = lambda: len((self.d / "claude-runs").read_text().split())
+        self.claude(total_cost_usd=0.05, num_turns=1)
+        for _ in range(4): self.assertEqual(self.check("claude", "--model", "opus")[0], "hold")
+        self.assertEqual(runs(), 1)
+        self.claude(); self.assertEqual(self.check("claude", "--model", "opus")[0], "hold"); self.assertEqual(self.check("codex")[0], "ok")
+        self.assertEqual(self.run_it("--resume-claude")[0], 0); self.assertEqual(self.check("claude", "--model", "opus")[0], "ok")
+
+    def test_the_check_names_no_real_model(self):
+        self.check("claude", "--model", "opus")
+        self.assertIn("--model usage-check-only", (self.d / "claude-args").read_text())
+
+    def test_vague_model_names_hold(self):
+        self.claude(week=20, fable=100)
+        for name, expected in (("best", "hold"), ("default", "hold"), ("", "hold"), ("claude-fable-5-2", "hold"), ("Fable", "hold"), ("claude-opus-5-6", "ok"),
+                               ("opus[1m]", "ok"), ("us.anthropic.claude-sonnet-5-6", "ok"), ("claude-newname-9", "ok")):
+            self.assertEqual(self.run_it("--check", "claude", "--model", name or " ")[0], 0 if expected == "ok" else 3, name)
+        self.claude(); self.policy(model_limits={"sonnet": 10})
+        self.assertEqual(self.check("claude", "--model", "opusplan")[0], "hold")
 
     def test_missing_program_holds(self):
         (self.d / "bin/codex").unlink()
@@ -101,16 +121,16 @@ class Checks(Case):
         self.assertIn("not found", self.check("codex")[1])
 
     def test_failed_reading_never_falls_back_to_an_old_one(self):
-        self.assertEqual(self.check("claude", "--model", "x")[0], "ok")
+        self.assertEqual(self.check("claude", "--model", "opus")[0], "ok")
         (self.d / "claude-answer").write_text("")
-        self.assertEqual(self.check("claude", "--model", "x")[0], "hold")
+        self.assertEqual(self.check("claude", "--model", "opus")[0], "hold")
 
     def test_readings_are_shared_for_a_minute(self):
         runs = lambda: len((self.d / "claude-runs").read_text().split())
-        for _ in range(3): self.run_it("--check", "claude", "--model", "x")
+        for _ in range(3): self.run_it("--check", "claude", "--model", "opus")
         self.assertEqual(runs(), 1)
         f = u.DATA / "reading-claude.json"; r = json.loads(f.read_text()); r["at"] -= 61; f.write_text(json.dumps(r))
-        self.run_it("--check", "claude", "--model", "x"); self.assertEqual(runs(), 2)
+        self.run_it("--check", "claude", "--model", "opus"); self.assertEqual(runs(), 2)
 
     def test_credit_change_holds_until_accepted(self):
         self.assertEqual(self.check("codex")[0], "ok")
@@ -132,7 +152,7 @@ class Checks(Case):
 
     def test_secrets_are_not_printed_or_passed(self):
         code, out = self.run_it("--check", "codex"); self.assertNotIn("credits", out)
-        self.assertEqual(self.check("claude", "--model", "x")[0], "ok")  # the fake claude fails if it is given an API key
+        self.assertEqual(self.check("claude", "--model", "opus")[0], "ok")  # the fake claude fails if it is given an API key
 
 
 class Tasks(unittest.TestCase):

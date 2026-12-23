@@ -70,6 +70,8 @@ func uitest(_ a: App) {
     m.claude!.at = now.addingTimeInterval(-1800); m.claudeFail = .signIn; wait(0.3); t("old reading is not shown as current", m.claudeNow == nil); shot("signin-thin"); m.saved.expanded = true; wait(0.3); shot("signin-open")
     m.claudeFail = nil; m.claude = ClaudeReading(at: now, week: Meter(used: 2, resets: r), session: nil, signInBy: nil); m.hasCodex = false; m.codex = nil; wait(0.4); let one = a.panel.frame.height; shot("claude-only"); m.saved.expanded = false; wait(0.3); shot("claude-only-strip")
     m.hasCodex = true; m.saved.expanded = true; wait(0.4); t("only the installed programs take up room", one < a.panel.frame.height - 40)
+    m.stopClaude(true); m.claudeFail = .spent; m.claude = nil; wait(0.3); t("stopped checks can be resumed from the menu", m.banner?.title == "Claude checks stopped" && a.menu().items.contains { $0.title == "Resume Claude Checks" }); shot("stopped")
+    a.resume(); wait(0.2); t("resuming clears it", !m.claudeStopped && !a.menu().items.contains { $0.title == "Resume Claude Checks" } && m.claudeFail == nil)
     m.hasClaude = false; m.hasCodex = false; m.claude = nil; wait(0.3); t("nothing installed is explained", m.banner?.title == "Nothing to read yet"); shot("nothing") }
     print(bad == 0 ? "ALL PASSED" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1) } }
 #endif
