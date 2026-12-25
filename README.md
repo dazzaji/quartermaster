@@ -109,7 +109,7 @@ Then tell the agent your limits, or put a line like this in the project's instru
 
 The percentages are for your whole account, so work on your other computers counts too. It has been tried on a Mac, and should also work on Linux.
 
-## Why
+## Why Quartermaster
 
 A weekly allowance is easy to burn in two days, especially with several agents running at once. This is one easy way to stay within your subscription and spread it across the week:
 
