@@ -81,6 +81,7 @@ struct MainView: View { @ObservedObject var m: Model; @ObservedObject var s: Scr
   @ViewBuilder func about(_ p: String) -> some View { let app = p == "claude" ? "Claude Code" : "Codex"
     ForEach(m.items.filter { $0.resetFor == p }, id: \.id) { i in Divider(); HStack(spacing: 9) { Image(systemName: "arrow.counterclockwise.circle").foregroundStyle(Color.calm).font(.system(size: 15)).accessibilityHidden(true)
       Line(t: "\(i.remaining) full reset\(i.remaining == 1 ? "" : "s") you can choose to use", s: "Expires \(stamp(i.due, "EEE MMM d, h:mm a")). Nothing uses it for you. It is separate from the weekly reset, which happens by itself." + (i.live ? "" : " You entered this date.")) } }
+    if let x = m.paidLine(p) { label(x.text, 12, x.warn ? .semibold : .regular, x.warn ? .warn : dim).fixedSize(horizontal: false, vertical: true) }
     if let at = m.readAt(p) { label("Reported by \(app) at \(stamp(at, "h:mm a")).", 12, .regular, dim) } }
   func row(_ n: String, _ x: Meter?, _ stop: Double?, _ fail: ReadError? = nil, _ p: String? = nil) -> some View { let on = m.policy?.enabled == true, x1 = p.flatMap { m.pace($0) }
     return VStack(alignment: .leading, spacing: 5) {
@@ -102,6 +103,7 @@ struct MainView: View { @ObservedObject var m: Model; @ObservedObject var s: Scr
     HStack(spacing: 10) { Line(t: "Want to see how much each day gets?", s: "Budget divides what is left across the days until the reset."); Spacer(); Button("Open Budget") { s.page = .budget } }.padding(.horizontal, 16)
     Card { Setting(t: "Use my limits", s: p.enabled ? "Agents that check are held to the limits above." : "Off. Only the provider’s own limits apply.", on: p.enabled) { v in m.change { $0["enabled"] = v } }
       Divider(); Setting(t: "Keep \(show(p.reserve > 0 ? p.reserve : 2))% back to finish work", s: "New work stops a little early, so agents can wrap up.", on: p.reserve > 0) { v in m.change { $0["reserve"] = v ? 2 : 0 } }
+      Divider(); Setting(t: "Block paid usage", s: p.paidUntil.map { "Allowed until \(stamp($0, "EEE h:mm a")). Agents could spend real money." } ?? "Agents are told to stop if Claude’s extra usage is on, an API key is in use or Codex credits are being spent.", on: !p.paid) { v in if v { m.allowPaid(false) } else { m.askPaid() } }
       if who == "claude" { ForEach(m.modelNames, id: \.self) { n in Divider(); let k = n.lowercased(), v = p.models[k]
         HStack(spacing: 14) { Setting(t: "Separate limit for \(n)", s: v.map { "Stop \(n) at \(show($0))% used." } ?? "\(n) follows the plan above.", on: v != nil) { on in m.setModel(k, on ? p.limits["claude"]! : nil) }
           if let v { Stepper("\(n) limit", value: Binding(get: { v }, set: { m.setModel(k, $0) }), in: lowest(p.reserve)...100, step: 5).labelsHidden() } } } } } } }
@@ -222,7 +224,7 @@ extension Model {
   func answers(_ task: String) -> [(String, Verdict)] { guard let raw = rawPolicy, var p = try? effective(raw, task: task, resets: Dictionary(uniqueKeysWithValues: providers.compactMap { x in reset(x).map { (x, $0) } }), now: now) else { return [] }
     let x = sprints(raw).first { $0.name == task }, named = Set(x?.covers ?? Array(((raw["task_caps"] as? [String: Any])?[task] as? [String: Any] ?? [:]).keys)), models = Dictionary((claudeNow?.models ?? []).map { ($0.key, $0.meter.used) }) { max($0, $1) }
     return installed.filter(named.contains).compactMap { x in guard let w = weekNow(x) else { return nil }; p.keepToBudget(x, w, history[x] ?? [], now: now)
-      var v = verdict(title(x), week: w.used, session: x == "claude" ? claudeNow?.session?.used : codexNow?.short?.used, models: x == "claude" ? models : [:], words: x == "claude" ? p.freedModels : [], own: p.limits[x]!, whole: p.whole[x], p); if x == "codex", v.ok, creditsWaiting { v.ok = false; v.why = "the Codex credit balance changed" }
+      var v = verdict(title(x), week: w.used, session: x == "claude" ? claudeNow?.session?.used : codexNow?.short?.used, models: x == "claude" ? models : [:], words: x == "claude" ? p.freedModels : [], own: p.limits[x]!, whole: p.whole[x], payable: payable(x), p); if let r = paidRisk(x, extra: claudeNow?.extra, p), v.ok || r.sure { v.ok = false; v.why = r.why }; if x == "codex", v.ok, creditsWaiting { v.ok = false; v.why = "the Codex credit balance changed" }
       if v.ok { v.why += ", and new work stops at \(show(p.limits[x]! - p.reserve))%" }; return (x, v) } }
   /// The week shared out by day. `day` and `to` try a change without saving it.
   func budget(_ p: String, day: Int? = nil, to: Double? = nil) -> Budget? { guard let w = weekNow(p), let x = policy else { return nil }; var set = x.chosen(p, w.resets); if let day, let to { set[day] = to }; return makeBudget(history[p] ?? [], used: w.used, reset: w.resets, set: set, now: now) }
@@ -241,7 +243,19 @@ extension Model {
   var sprintList: [Sprint] { sprints(rawPolicy ?? [:]) }
   var capList: [(String, [String: Double])] { ((rawPolicy?["task_caps"] as? [String: Any]) ?? [:]).map { ($0.key, (($0.value as? [String: Any]) ?? [:]).compactMapValues(num)) }.sorted { $0.0 < $1.0 } }
   var anyAgent: Bool { checks.contains { c in agents.contains { $0.name == c.agent } } }
-  var creditsWaiting: Bool { guard let x = codexNow else { return false }; return (try? creditsChanged(x.credits)) ?? true }
+  func payable(_ p: String) -> Bool { p == "claude" ? claudeNow?.extra == true : codexNow?.hasCredits == true }
+  var creditsWaiting: Bool { guard basePolicy?.paid != true, let x = codexNow else { return false }; return (try? creditsChanged(x.credits)) ?? true }
+  /// Paid usage goes back to blocked by itself, so it can't be left on by mistake.
+  func allowPaid(_ on: Bool) { change { $0["paid_usage_until_utc"] = on ? ISO8601DateFormatter().string(from: Date().addingTimeInterval(86400)) : nil } }
+  func askPaid() { let a = NSAlert(); a.alertStyle = .warning; a.messageText = "Allow paid usage for 24 hours?"
+    a.informativeText = "Agents could spend real money on extra usage, Codex credits or an API key. Your usual limits still apply. After 24 hours it is blocked again."
+    a.addButton(withTitle: "Keep Blocked"); a.addButton(withTitle: "Allow for 24 Hours"); if a.runModal() == .alertSecondButtonReturn { allowPaid(true) } else { objectWillChange.send() } }
+  /// What Claude and Codex say about paying beyond the subscription.
+  func paidLine(_ p: String) -> (text: String, warn: Bool)? { let allowed = basePolicy?.paid == true
+    if p == "claude" { guard let c = claudeNow else { return nil }
+      switch c.extra { case false?: return ("Paid extra usage is off.", false); case true?: return ("Paid extra usage is on. " + (allowed ? "You allowed it." : "Turn it off in Claude’s settings, under Usage."), !allowed); case nil: return ("Can’t tell whether paid extra usage is on.", !allowed) } }
+    guard let x = codexNow, x.hasCredits, let n = x.credits.flatMap(Double.init) else { return nil }
+    return ("You have \(Int(n).formatted()) credits. Codex spends them once your week is used up.", false) }
   func acceptCredits() { _ = try? creditsChanged(codexNow?.credits, accept: true); objectWillChange.send() }
 
   /// The same answer an agent would get, in fewer words.
@@ -250,9 +264,10 @@ extension Model {
     if p.hold { return (false, "New work is on hold", "You turned this on. Agents that check are told to wait.") }
     var held: [String] = [], why: [String] = [], but: [String] = [], open: [String] = []
     func look(_ n: String, _ at: Verdict?) { if let v = at { if v.ok { open.append(n) } else { held.append(n); why.append("\(n) is at \(show(v.used ?? 0))% used. Its limit is \(show(v.limit ?? 100))%.") } } else { held.append(n); why.append("\(n) can’t be read right now.") } }
-    if hasClaude { let c = claudeNow; look("Claude", c.map { verdict("Claude", week: $0.week.used, session: $0.session?.used, own: p.limits["claude"]!, whole: p.whole["claude"], p) })
+    if hasClaude { let c = claudeNow; look("Claude", c.map { verdict("Claude", week: $0.week.used, session: $0.session?.used, own: p.limits["claude"]!, whole: p.whole["claude"], payable: payable("claude"), p) })
+      if let c, let x = paidRisk("claude", extra: c.extra, p), x.sure || open.contains("Claude") { open.removeAll { $0 == "Claude" }; if !held.contains("Claude") { held.append("Claude") }; why.append(x.sure ? "Claude’s paid extra usage is on, and you haven’t allowed it." : "Can’t confirm that Claude’s paid extra usage is off.") }
       if open.contains("Claude"), let c { for x in c.models { let v = verdict("Claude", week: c.week.used, session: nil, models: [x.key: x.meter.used], words: [x.key], own: p.limits["claude"]!, whole: p.whole["claude"], p); if !v.ok { but.append("\(x.name) is at \(show(x.meter.used))%, and its limit is \(show(v.limit ?? 100))%.") } } } }
-    if hasCodex { look("Codex", codexNow.map { verdict("Codex", week: $0.week.used, session: $0.short?.used, own: p.limits["codex"]!, p) })
+    if hasCodex { look("Codex", codexNow.map { verdict("Codex", week: $0.week.used, session: $0.short?.used, own: p.limits["codex"]!, payable: payable("codex"), p) })
       if creditsWaiting, let i = open.firstIndex(of: "Codex") { open.remove(at: i); held.append("Codex"); why.append("The Codex credit balance changed.") } }
     if held.isEmpty && open.isEmpty { return (false, "Nothing to check yet", "Install Claude Code or Codex and sign in.") }
     if busy && claude == nil && codex == nil { return (false, "Checking…", "Reading your usage.") }

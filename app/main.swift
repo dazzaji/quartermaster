@@ -11,7 +11,7 @@ let center: UNUserNotificationCenter? = nil   // the test copy never alerts
 let center: UNUserNotificationCenter? = separate ? nil : .current()
 #endif
 
-struct Saved: Codable { var expanded = false; var x: Double?; var top: Double?; var used: [String: Int] = [:]; var shown: [String] = []; var levels: [String: Int] = [:]; var installed = Date(); var welcomed = false; var signInAlerted = false
+struct Saved: Codable { var expanded = false; var x: Double?; var top: Double?; var used: [String: Int] = [:]; var shown: [String] = []; var levels: [String: Int] = [:]; var installed = Date(); var welcomed = false; var signInAlerted = false; var paidTold: String?
   // Added later, so optional: an older saved file must still load.
   var remind: [String: [String]]? = nil; var remindHour: Int? = nil; var widgetHidden: Bool? = nil; var loginAsked: Bool? = nil; var menuBarOff: Bool? = nil; var menuNarrow: Bool? = nil; var sprintsTold: [String]? = nil }
 
@@ -86,6 +86,7 @@ final class Model: ObservableObject {
         if let a = levelAlert(kind: kind, label: label, meter: m, level: &l, items: self.items, now: self.now) { self.post(a.title, a.body) }; self.saved.levels[kind] = l }
       level("claude", "Claude", self.claudeNow?.week); for x in self.claudeNow?.models ?? [] { level(x.key, x.name, x.meter) }; level("codex", "Codex", self.codexNow?.week)
       if case .signIn? = self.claudeFail, !self.saved.signInAlerted { self.saved.signInAlerted = true; self.post("Sign in to Claude Code again", "Its sign-in ended, so Claude usage can't be read.") }
+      let paid = paidNews(self); if let n = paid, n.key != self.saved.paidTold { self.post(n.title, n.body) }; self.saved.paidTold = paid?.key
       self.save() } } }
   func post(_ t: String, _ b: String) { let n = UNMutableNotificationContent(); n.title = t; n.body = b; n.sound = .default
     center?.add(UNNotificationRequest(identifier: UUID().uuidString, content: n, trigger: nil)) }
@@ -110,6 +111,13 @@ final class Model: ObservableObject {
     return Banner(title: "Next: " + (today ? "today" : stamp(i.due, "EEE MMM d")), text: i.action + tail, tone: today ? .warn : .calm, icon: "calendar") }
   var dot: Color? { guard let b = banner, b.tone != .calm else { return alertsOff ? .warn : nil }; return b.tone }
 }
+
+/// Tells the owner once when money could be spent, or when paid usage has been allowed.
+func paidNews(_ m: Model) -> (key: String, title: String, body: String)? { guard let p = m.basePolicy else { return nil }
+  if let u = p.paidUntil { return ("allowed \(u)", "Paid usage is allowed", "Until \(stamp(u, "EEE h:mm a")). If you didn't choose this, turn on Block Paid Usage on the Limits page.") }
+  if m.claudeNow?.extra == true { return ("extra", "Claude's paid extra usage is on", "Agents that check are told to stop. Turn it off in Claude's settings, under Usage.") }
+  if m.creditsWaiting { return ("credits \(m.codexNow?.credits ?? "")", "Your Codex credits changed", "Agents that check are told to stop using Codex. If you didn't buy or spend credits, look into it.") }
+  return nil }
 
 extension Color { static let calm = Color(red: 0.42, green: 0.72, blue: 1), warn = Color(red: 1, green: 0.74, blue: 0.27), bad = Color(red: 1, green: 0.45, blue: 0.41) }
 func tone(_ l: Int) -> Color { l == 0 ? .bad : l <= 20 ? .warn : .calm }

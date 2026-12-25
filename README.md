@@ -76,7 +76,7 @@ A weekly allowance is easy to burn in two days, especially with several agents r
 - **Your provider has the final word.** The app repeats what Claude Code and Codex report. Your account's own usage page is the authority, especially for anything about billing.
 - **Readings can stop working after an update.** They rely on how Claude Code and Codex report usage today, and either can change. If that happens you'll see "can't read" and `hold`, not a guess. Updating this project, or opening an issue, is the next step.
 - **Checking is designed to be free.** The Claude check names a model that doesn't exist, so a request that slipped through would have nothing to bill. As a second safeguard, checks stop by themselves if Claude Code ever reports a cost.
-- **Paid extra usage is a separate setting.** This project can't see or change it. If you want to stay strictly within your subscription, look at that setting in your Claude and Codex accounts.
+- **It warns, it doesn't lock.** The app can't change your account, and it can't stop a program that never checks or one that is already running. To be sure, also turn off extra usage in Claude's settings and automatic reload in Codex's. An app that uses its own API key is billed separately, and Quartermaster can't see it.
 - **What it has been tried on:** macOS 26 on an Apple silicon Mac, with Claude Code 2.1.353 and Codex CLI 0.174.0. It should also work on macOS 15 and on Intel Macs, but that hasn't been tested. Reports are welcome.
 
 ## Set your limits
@@ -100,6 +100,12 @@ On a big day the limit jumps ahead, then holds there until the even pace catches
 **Keep 2% back** stops new work slightly early, so agents can finish what is under way. With a limit of 45, new work stops at 43 and everything stops at 45. If Claude reports a separate weekly figure for one model, you can give that model its own limit too.
 
 **Hold New Work** on the Usage page tells every agent that checks to wait, whatever the numbers say.
+
+### Block paid usage
+
+Paid usage is blocked from the start. Agents that check are told to stop if Claude's extra usage is on, if an API key is set where they run or if your Codex credits start to go down. The Usage page shows what each account says.
+
+If you do want to pay for a while, turn off **Block paid usage** on the Limits page. It asks you first, lasts 24 hours and then blocks paid usage again. [How it works](docs/POLICY.md#paid-usage)
 
 ### Budget what is left
 

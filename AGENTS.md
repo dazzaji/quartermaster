@@ -54,7 +54,7 @@ If you are given work and aren't sure whether it belongs to a sprint, run `--spr
 
 ## Rules
 
-- **Only the owner changes limits.** Don't edit `usage-policy.json`, add or change a sprint, use `--set`, `--accept-credits` or `--resume-claude`, or use a usage reset, unless they ask for exactly that.
+- **Only the owner changes limits.** Don't edit `usage-policy.json`, add or change a sprint, allow paid usage, use `--set`, `--accept-credits` or `--resume-claude`, or use a usage reset, unless they ask for exactly that.
 - **Never put anyone's readings, limits, dates or paths in this repository.**
 - Report a failed step as it is. Don't replace it with a guess.
 

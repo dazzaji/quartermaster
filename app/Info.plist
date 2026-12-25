@@ -4,6 +4,6 @@
 <key>CFBundleIdentifier</key><string>local.quartermaster.Quartermaster</string>
 <key>CFBundleName</key><string>Quartermaster</string><key>CFBundleDisplayName</key><string>Quartermaster</string>
 <key>CFBundleExecutable</key><string>Quartermaster</string><key>CFBundleIconFile</key><string>icon</string>
-<key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>0.0.9</string><key>CFBundleVersion</key><string>6</string>
+<key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>0.0.9</string><key>CFBundleVersion</key><string>7</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/>
 </dict></plist>

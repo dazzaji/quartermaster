@@ -25,7 +25,7 @@ func uitest(_ a: App) {
   Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { _ in let m = a.m; setvbuf(stdout, nil, _IOLBF, 0)
     m.hasClaude = true; m.hasCodex = true
     let now = Date(), r = now.addingTimeInterval(6 * 86400 + 9 * 3600)
-    m.claude = ClaudeReading(at: now, week: Meter(used: 2, resets: r), models: [ModelLimit(name: "Fable", meter: Meter(used: 3, resets: r))], session: nil, signInBy: now.addingTimeInterval(3 * 86400))
+    m.claude = ClaudeReading(at: now, week: Meter(used: 2, resets: r), models: [ModelLimit(name: "Fable", meter: Meter(used: 3, resets: r))], session: nil, signInBy: now.addingTimeInterval(3 * 86400), extra: false)
     m.codex = CodexReading(at: now, week: Meter(used: 35, resets: now.addingTimeInterval(5 * 86400 + 2000)), short: nil, resets: 1, resetExpires: now.addingTimeInterval(4 * 86400 + 7 * 3600)); wait(0.4)
     if CommandLine.arguments.contains("clicks") {
     let thin = a.panel.frame; t("starts thin", thin.height < 50); shot("thin")
@@ -50,7 +50,7 @@ func uitest(_ a: App) {
     } else if CommandLine.arguments.contains("window") {
       // the next time the clock shows this hour, that many days from now
       func ahead(_ days: Double, _ hour: Int) -> Date { Calendar.current.nextDate(after: now.addingTimeInterval(days * 86400), matching: DateComponents(hour: hour, minute: 0), matchingPolicy: .nextTime)! }
-      m.claude = ClaudeReading(at: now, week: Meter(used: 29, resets: ahead(4, 9)), models: [ModelLimit(name: "Fable", meter: Meter(used: 12, resets: r))], session: nil, signInBy: nil)
+      m.claude = ClaudeReading(at: now, week: Meter(used: 29, resets: ahead(4, 9)), models: [ModelLimit(name: "Fable", meter: Meter(used: 12, resets: r))], session: nil, signInBy: nil, extra: false)
       m.codex = CodexReading(at: now, week: Meter(used: 42, resets: ahead(3, 15)), short: nil, resets: 0, resetExpires: nil, credits: "5")
       t("nothing but the widget shows at first", a.main.window == nil && NSApp.activationPolicy() == .accessory)
       _ = a.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false); wait(0.8); let w = a.main.window!, s = a.main.screen
@@ -65,6 +65,9 @@ func uitest(_ a: App) {
       m.claude!.week.used = 45; t("the app gives the same answer as the command", !m.status.ok && m.status.title == "Claude work is on hold"); m.claude!.week.used = 29
       m.claude!.models[0].meter.used = 31; t("one model at its limit", m.status.ok && m.status.text.contains("Fable")); m.claude!.models[0].meter.used = 12
       m.codex!.credits = "4"; t("a changed credit balance is shown", m.creditsWaiting && !m.status.ok); m.acceptCredits(); t("and can be accepted", !m.creditsWaiting && m.status.ok)
+      m.claude!.extra = true; t("paid extra usage puts Claude on hold and turns the menu bar orange", m.status.title == "Claude work is on hold" && m.status.text.contains("paid extra usage is on") && m.menuLines[0].warn && !m.menuLines[1].warn && m.paidLine("claude")?.warn == true && paidNews(m)?.key == "extra"); snap("paid-on")
+      m.allowPaid(true); t("the owner can allow it for a day", m.status.ok && !m.menuLines[0].warn && (86000...86400).contains(m.policy!.paidUntil!.timeIntervalSince(Date())) && paidNews(m)?.title == "Paid usage is allowed"); m.allowPaid(false); t("and block it again", !m.status.ok && file()["paid_usage_until_utc"] == nil)
+      m.claude!.extra = nil; t("not knowing also holds", m.status.text.contains("Can’t confirm") && !m.status.ok); m.claude!.extra = false; t("and off is fine", m.status.ok && paidNews(m) == nil)
       let side: CGFloat = 115   // the first page in the sidebar, from the top
       for (i, p) in Page.allCases.enumerated() { press(90, side + CGFloat(i) * 35); t("the \(p.rawValue) page opens", s.page == p) }
       press(90, side + 35); snap("limits")
@@ -152,9 +155,9 @@ func uitest(_ a: App) {
       m.removeOwn(own); t("removing it", !m.items.contains { $0.own } && !file().contains("New bonus credit"))
       try! "not json".write(to: folder.appendingPathComponent("dates.json"), atomically: true, encoding: .utf8); m.addOwn("x", Date().addingTimeInterval(86400 * 3)); t("an unreadable dates file is never overwritten", file() == "not json")
     } else {
-    m.claude = ClaudeReading(at: now, week: Meter(used: 84, resets: r), models: [ModelLimit(name: "Fable", meter: Meter(used: 100, resets: r))], session: nil, signInBy: nil); m.saved.expanded = true; wait(0.4); shot("limit-open"); m.saved.expanded = false; wait(0.3); shot("limit-thin")
+    m.claude = ClaudeReading(at: now, week: Meter(used: 84, resets: r), models: [ModelLimit(name: "Fable", meter: Meter(used: 100, resets: r))], session: nil, signInBy: nil, extra: false); m.saved.expanded = true; wait(0.4); shot("limit-open"); m.saved.expanded = false; wait(0.3); shot("limit-thin")
     m.claude!.at = now.addingTimeInterval(-1800); m.claudeFail = .signIn; wait(0.3); t("old reading is not shown as current", m.claudeNow == nil); shot("signin-thin"); m.saved.expanded = true; wait(0.3); shot("signin-open")
-    m.claudeFail = nil; m.claude = ClaudeReading(at: now, week: Meter(used: 2, resets: r), session: nil, signInBy: nil); m.hasCodex = false; m.codex = nil; wait(0.4); let one = a.panel.frame.height; shot("claude-only"); m.saved.expanded = false; wait(0.3); shot("claude-only-strip")
+    m.claudeFail = nil; m.claude = ClaudeReading(at: now, week: Meter(used: 2, resets: r), session: nil, signInBy: nil, extra: false); m.hasCodex = false; m.codex = nil; wait(0.4); let one = a.panel.frame.height; shot("claude-only"); m.saved.expanded = false; wait(0.3); shot("claude-only-strip")
     m.hasCodex = true; m.saved.expanded = true; wait(0.4); t("only the installed programs take up room", one < a.panel.frame.height - 40)
     try! Data().write(to: stopFile); m.claudeFail = .spent; m.claude = nil; wait(0.3); t("stopped checks can be resumed from the menu", m.banner?.title == "Claude checks stopped" && a.menu().items.contains { $0.title == "Resume Claude Checks" }); shot("stopped")
     a.resume(); wait(0.2); t("resuming clears it", !m.claudeStopped && !a.menu().items.contains { $0.title == "Resume Claude Checks" } && m.claudeFail == nil)

@@ -96,17 +96,23 @@ It applies only to `--task launch-sprint`, only to the programs and models liste
 
 The command asks for `--approved` so there is a record. It can't tell whether the owner really said it, which is why the app alerts them.
 
-## Paid credits
+## Paid usage
+
+Paid usage is blocked unless you allow it. While it is blocked, a check answers `hold` when:
+
+- **Claude's extra usage is on.** Claude Code reports this along with your usage. If the app can't tell, or the report is more than five minutes old, that is a `hold` too.
+- **An API key is set where the agent runs.** For Claude that is `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX`. For Codex it is `CODEX_API_KEY`. The app looks only at whether it is set.
+- **Your Codex credit balance changed.** Codex spends credits by itself once your week is used up.
+
+To allow it, turn off **Block paid usage** on the Limits page. It lasts 24 hours, then paid usage is blocked again. The file holds this as `paid_usage_until_utc`. Your own limits still apply, so agents work past your allowance only if you also turn off **Use my limits**. The app alerts you when paid usage is allowed, when extra usage is on and when your credits change.
 
 The first Codex check remembers your credit balance. If the balance changes later, Codex checks answer `hold` until you accept the new one in the app or run `usage-check --accept-credits`. If Codex reports no balance, this does nothing.
-
-The app can't see whether paid extra usage is on. Check that in your account settings.
 
 If a Claude check ever reports a cost, Claude checks stop until you choose Resume Claude Checks in the app or run `usage-check --resume-claude`. Update Claude Code first.
 
 ## Rules that make it work
 
-1. **Only the owner changes limits**, approves sprints, accepts a credit change, resumes stopped checks or uses a reset.
+1. **Only the owner changes limits**, approves sprints, accepts a credit change, allows paid usage, resumes stopped checks or uses a reset.
 2. **A reset is not permission.** Unused allowance is not a reason to start more work.
 3. **When in doubt, stop.** A failed check means pause and tell the owner.
 4. **Subscription only.** Never fall back to an API key or paid credits to get around a hold.

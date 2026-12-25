@@ -54,7 +54,7 @@ extension Model {
   func readAt(_ p: String) -> Date? { p == "claude" ? claudeNow?.at : codexNow?.at }
   func pace(_ p: String) -> Pace? { guard let w = weekNow(p), let at = readAt(p) else { return nil }; return usagePace(history[p] ?? [], used: w.used, now: at) }
   var menuLines: [MenuLine] { let l = installed.map { p -> MenuLine in let n = providerName(p), left = weekNow(p)?.left, x = pace(p), fast = x?.fast == true
-      return MenuLine(name: saved.menuNarrow == true ? (p == "claude" ? "Cl" : "Cx") : n, left: left, warn: fast || left.map { $0 <= 20 } ?? !busy, fast: fast, spoken: left.map { "\(n): \($0)% left" + (x.map { ". \($0.text)" } ?? "") } ?? "\(n) \(busy ? "is being checked" : "can’t be read")") }
+      return MenuLine(name: saved.menuNarrow == true ? (p == "claude" ? "Cl" : "Cx") : n, left: left, warn: fast || (p == "claude" && claudeNow?.extra == true && basePolicy?.paid != true) || (p == "codex" && creditsWaiting) || left.map { $0 <= 20 } ?? !busy, fast: fast, spoken: left.map { "\(n): \($0)% left" + (x.map { ". \($0.text)" } ?? "") } ?? "\(n) \(busy ? "is being checked" : "can’t be read")") }
     return l.isEmpty ? [MenuLine(name: "Usage", left: nil, warn: true, fast: false, spoken: "Nothing to read yet")] : l }
 }
 func usagePace(_ l: [Point], used: Double, now: Date) -> Pace? { pace(l, used: used, now: now) }

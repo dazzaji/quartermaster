@@ -35,7 +35,11 @@ class Case(unittest.TestCase):
         r = (NOW + timedelta(days=8 - day, hours=-12)) if day else None
         tail = f" · resets {r.strftime('%b')} {r.day} at {r.hour % 12 or 12}{'am' if r.hour < 12 else 'pm'} (UTC)" if r else ""
         text = f"Current week (all models): {week}% used{tail}\nCurrent week (Fable): {fable}% used\nCurrent session: 5% used"
-        (self.d / "claude-answer").write_text(json.dumps({"result": text, "num_turns": 0, "total_cost_usd": 0, **more}))
+        (self.d / "claude-answer").write_text(json.dumps({"result": text, "num_turns": 0, "total_cost_usd": 0, **more})); self.extra()
+
+    def extra(self, on=False, age=0, account="a"):
+        """What Claude Code keeps in its own settings file about paid extra usage."""
+        (self.d / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": "a"}, "cachedUsageUtilization": {"fetchedAtMs": (time.time() - age) * 1000, "accountUuid": account, "utilization": {"extra_usage": {"is_enabled": on}}}}))
 
     def codex(self, week=30, credits="100", short=None, day=3):
         limits = {"primary": {"usedPercent": week, "windowDurationMins": 10080, "resetsAt": time.time() + (7.5 - day) * 86400},
@@ -44,7 +48,7 @@ class Case(unittest.TestCase):
 
     def run_it(self, *args, **env):
         p = subprocess.run([BIN, "usage-check", *args], capture_output=True, text=True, timeout=60,
-                           env={"HOME": str(self.d), "PATH": "/usr/bin:/bin", "QUARTERMASTER_HOME": str(self.home), "ANTHROPIC_API_KEY": "must not be passed on", **env})
+                           env={"HOME": str(self.d), "PATH": "/usr/bin:/bin", "QUARTERMASTER_HOME": str(self.home), **env})
         return p.returncode, p.stdout
 
     def check(self, *args, **env):
@@ -221,7 +225,41 @@ class Checks(Case):
 
     def test_secrets_are_not_printed_or_passed(self):
         code, out = self.run_it("--check", "codex"); self.assertNotIn("credit", out); self.assertNotIn("100", out)
-        self.assertEqual(self.check("claude", "--model", "opus")[0], "ok")  # the fake claude fails if it is given an API key
+        self.policy(paid_usage_until_utc=iso(hours=1)); self.assertEqual(self.check("claude", "--model", "opus", ANTHROPIC_API_KEY="must not be passed on")[0], "ok")  # the fake claude fails if it is given an API key
+
+    def test_paid_extra_usage_holds(self):
+        ask = lambda **env: self.check("claude", "--model", "opus", **env)
+        self.assertEqual(ask()[0], "ok"); self.assertIs(self.answer["reading"]["extra_usage"], False); self.assertIs(self.answer["paid_usage_allowed"], False)
+        self.extra(True); v, why = ask(); self.assertEqual(v, "hold"); self.assertIn("paid extra usage is on", why); self.assertIs(self.answer["may_finish_current_work"], False); self.assertIs(self.answer["reading"]["extra_usage"], True)
+        self.policy(enabled=False); self.assertEqual(ask()[0], "hold")   # turning limits off doesn't allow paid usage
+        self.policy(paid_usage_until_utc=iso(hours=1)); self.assertEqual(ask()[0], "ok"); self.assertIs(self.answer["paid_usage_allowed"], True)
+        self.policy(paid_usage_until_utc=iso(hours=-1)); self.assertEqual(ask()[0], "hold")
+        self.policy(paid_usage_until_utc="soon"); self.assertEqual(ask()[0], "hold")
+
+    def test_paid_extra_usage_that_cannot_be_told_holds(self):
+        def ask(): v, why = self.check("claude", "--model", "opus"); self.assertIn("can't confirm", why); self.assertNotIn("extra_usage", self.answer["reading"]); return v
+        self.extra(age=400); self.assertEqual(ask(), "hold")
+        self.extra(account="b"); self.assertEqual(ask(), "hold")
+        self.extra(on=None); self.assertEqual(ask(), "hold")
+        (self.d / ".claude.json").write_text("{"); self.assertEqual(ask(), "hold")
+        (self.d / ".claude.json").unlink(); self.assertEqual(ask(), "hold"); self.assertEqual(self.check("codex")[0], "ok")
+
+    def test_an_api_key_holds(self):
+        for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
+            v, why = self.check("claude", "--model", "opus", **{k: "secret-1"}); self.assertEqual(v, "hold"); self.assertIn(k, why); self.assertNotIn("secret-1", why)
+        self.assertEqual(self.check("claude", "--model", "opus", ANTHROPIC_API_KEY="", CLAUDE_CODE_USE_BEDROCK="0")[0], "ok")
+        self.assertEqual(self.check("codex", CODEX_API_KEY="secret-1")[0], "hold"); self.assertEqual(self.check("codex", ANTHROPIC_API_KEY="secret-1")[0], "ok")
+
+    def test_paid_work_past_the_allowance_takes_two_choices(self):
+        ask = lambda: self.check("claude", "--model", "opus")[0]; allow = {"paid_usage_until_utc": iso(hours=1)}
+        self.claude(week=100); self.extra(True)
+        self.policy(enabled=False); self.assertEqual(ask(), "hold"); self.policy(**allow); self.assertEqual(ask(), "hold")   # your limits still apply
+        self.policy(enabled=False, **allow); self.assertEqual(ask(), "ok"); self.extra(False); self.assertEqual(ask(), "hold")
+        self.codex(week=100); self.assertEqual(self.check("codex")[0], "ok"); self.codex(week=100, credits="0"); self.assertEqual(self.check("codex")[0], "hold")
+
+    def test_credits_may_move_while_paid_usage_is_allowed(self):
+        self.check("codex"); self.codex(credits="90"); self.policy(paid_usage_until_utc=iso(hours=1)); self.assertEqual(self.check("codex")[0], "ok")
+        self.policy(); self.assertEqual(self.check("codex")[0], "hold"); self.assertIs(self.answer["may_finish_current_work"], False)
 
 
 class Tasks(Case):

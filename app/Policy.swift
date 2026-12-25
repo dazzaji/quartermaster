@@ -39,6 +39,7 @@ struct Policy { var enabled = true, hold = false, reserve = 2.0
   var limits: [String: Double] = [:]          // in force now, for this work
   var flat: [String: Double] = [:], daily: [String: [Double]] = [:], day: [String: Int] = [:]
   var models: [String: Double] = [:]; var task: String?; var status = "general"
+  var paidUntil: Date?, paid = false          // the owner allows paid usage until then
   var whole: [String: Double] = [:]           // the limits before today's budget
   var budgetOn = false, shares: [String: (ends: Date, days: [Int: Double])] = [:]
   var freed: Set<String> = [], freedModels: Set<String> = [], byBudget: Set<String> = []   // providers and models a sprint covers, and providers today's budget holds lower
@@ -51,6 +52,7 @@ func effective(_ raw: [String: Any], task: String? = nil, resets: [String: Date]
   guard let on = flag(raw["enabled"]) else { throw Problem("the policy needs \"enabled\": true or false") }; p.enabled = on
   if let h = raw["hold"] { guard let h = flag(h) else { throw Problem("hold must be true or false") }; p.hold = h }
   if let r = raw["reserve"] { guard let r = num(r), r >= 0, r < 50 else { throw Problem("reserve must be a number from 0 to 49") }; p.reserve = r }
+  if let u = raw["paid_usage_until_utc"] { let d = try moment(u, "paid_usage_until_utc"); p.paid = now < d; p.paidUntil = p.paid ? d : nil }
   for x in providers { p.flat[x] = try limit(raw[x], x, over: p.reserve) }
   for (x, v) in try set(raw["daily"], "daily") {
     guard providers.contains(x), let l = v as? [Any], l.count == 7 else { throw Problem("daily needs seven numbers for claude or codex, one for each day after the reset") }
@@ -184,17 +186,27 @@ func modelWords(_ model: String, _ known: [String]) throws -> Set<String> {
   var w = Set((["opus", "sonnet", "haiku", "fable"] + known).filter { n.contains($0) }); for g in groups("claude-([a-z]+)", n) { w.insert(g[1]!) }
   guard !w.isEmpty else { throw Problem("can't tell which Claude model \"\(model)\" is. Give its full name, for example claude-opus-5-6") }; return w }
 
-/// The provider's own limits always apply. Yours apply while the policy is on. `words` are the Claude models that will do the work.
-func verdict(_ name: String, week: Double, session: Double?, models: [String: Double] = [:], words: Set<String> = [], own: Double, whole: Double? = nil, _ p: Policy) -> Verdict {
+/// The provider's own limits apply, unless the owner allows paid usage and there is some to use (`payable`). Yours apply while the policy is on. `words` are the Claude models that will do the work.
+func verdict(_ name: String, week: Double, session: Double?, models: [String: Double] = [:], words: Set<String> = [], own: Double, whole: Double? = nil, payable: Bool = false, _ p: Policy) -> Verdict {
   var w = [("weekly", week, own)]
   for (m, used) in models.sorted(by: { $0.key < $1.key }) where words.contains(m) { w.append(("\(m.capitalized) weekly", used, p.models[m] ?? whole ?? own)) }
   for (m, l) in p.models.sorted(by: { $0.key < $1.key }) where words.contains(m) && models[m] == nil { w.append(("weekly (\(m.capitalized) limit)", week, l)) }
   if p.hold { return Verdict(ok: false, why: "the owner has put new work on hold", used: week, limit: own) }
-  for (l, u, _) in w + (session.map { [("session", $0, 0)] } ?? []) where u >= 100 { return Verdict(ok: false, why: "\(name) \(l) allowance is used up", used: u, limit: 100, finish: false) }
+  for (l, u, _) in w + (session.map { [("session", $0, 0)] } ?? []) where u >= 100 && !(p.paid && payable) { return Verdict(ok: false, why: "\(name) \(l) allowance is used up", used: u, limit: 100, finish: false) }
   if p.enabled { for (l, u, x) in w {
     if u >= x { return Verdict(ok: false, why: "\(name) \(l) usage is \(show(u))%, \(u > x ? "over" : "at") the \(show(x))% limit. Stop and tell the owner", used: u, limit: x, finish: false) }
     if u >= x - p.reserve { return Verdict(ok: false, why: "\(name) \(l) usage is \(show(u))%. New work stops at \(show(x - p.reserve))% (the limit is \(show(x))%)", used: u, limit: x) } } }
   return Verdict(ok: true, why: "\(name) weekly usage is \(show(week))%", used: week, limit: own) }
+
+/// Why new work could cost money now, or nil. `sure` is false when that only can't be ruled out. `keys` are the settings of the program that asks.
+func paidRisk(_ provider: String, extra: Bool?, keys: [String: String] = [:], _ p: Policy) -> (why: String, sure: Bool)? {
+  guard !p.paid else { return nil }
+  let names = provider == "claude" ? ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"] : ["CODEX_API_KEY"]
+  if let k = names.first(where: { !["", "0", "false"].contains((keys[$0] ?? "").lowercased()) }) { return ("\(k) is set where this agent runs, so work could be billed outside the subscription. Stop and tell the owner", true) }
+  guard provider == "claude" else { return nil }
+  switch extra { case false?: return nil
+    case true?: return ("Claude's paid extra usage is on, and the owner has not allowed paid usage. Stop and tell the owner. They can turn it off in Claude's settings, under Usage", true)
+    case nil: return ("can't confirm that Claude's paid extra usage is off. Try again in a few minutes, then tell the owner", false) } }
 
 /// Remembers the first Codex credit balance it sees. Any change holds Codex work until the owner accepts it.
 func creditsChanged(_ balance: String?, accept: Bool = false) throws -> Bool {
@@ -241,7 +253,7 @@ func setupPrompt(_ a: Agent) -> String {
   - On "hold", start nothing new. Finish or save what is under way, then tell me the reason.
   - If the check is missing or fails, pause and tell me. If you run in a sandbox, ask to run it outside.
   - Add `--task NAME` only for a sprint or task I have named. If you aren't sure which one I mean, run `\(command) --sprints` and compare the descriptions with your work. If none clearly fits, ask me. Never pick one because its limit is higher.
-  - Never change my limits, use a reset, accept a credit change, buy credits or switch to an API key unless I ask for exactly that. When I ask you to set a sprint budget, `\(command) --help` shows how.
+  - Never change my limits, use a reset, accept a credit change, buy credits switch to an API key or allow paid usage unless I ask for exactly that. When I ask you to set a sprint budget, `\(command) --help` shows how.
   """ }
 
 /// What to paste into an agent's chat so it works under one sprint or cap.
@@ -315,6 +327,7 @@ func usageCheck(_ args: [String]) -> Int32 {
     if !s.about.isEmpty { d["description"] = s.about }; if !s.was.isEmpty { d["also_known_as"] = s.was }; if let b = s.by { d["added_by"] = b }; return d }
   func number(_ p: Policy) -> [String: Any] {
     var d: [String: Any] = ["enabled": p.enabled, "hold": p.hold, "reserve": tidy(p.reserve), "limits": p.limits.mapValues(tidy), "new_work_stops_at": p.limits.mapValues { tidy($0 - p.reserve) }, "model_limits": p.models.mapValues(tidy), "status": p.status]
+    d["paid_usage_allowed"] = p.paid; if let u = p.paidUntil { d["paid_usage_until"] = ISO8601DateFormatter().string(from: u) }
     d["daily_budget_enforced"] = p.budgetOn; d["file"] = policyFile.path; d["separate_copy"] = separate
     if !p.daily.isEmpty { d["daily"] = p.daily.mapValues { $0.map(tidy) }; d["day"] = p.day }; if let t = p.task { d["task"] = t }; return d }
   do {
@@ -342,23 +355,24 @@ func usageCheck(_ args: [String]) -> Int32 {
       func note(_ v: Verdict) { record(Check(at: Date(), agent: who, provider: c, task: task, ok: v.ok, used: v.used, limit: v.limit, why: v.why, model: o["--model"])) }
       do {
         let raw = try readPolicy(); _ = try effective(raw, task: task)
-        var v: Verdict, reading: [String: Any], at: Date, p: Policy, words: Set<String> = []
-        if c == "claude" { let r = try claudeReading(fresh: fresh); at = r.at
+        var v: Verdict, reading: [String: Any], at: Date, p: Policy, words: Set<String> = [], extra: Bool?
+        if c == "claude" { let r = try claudeReading(fresh: fresh); at = r.at; extra = r.extra
           p = try effective(raw, task: task, resets: r.week.resets.map { [c: $0] } ?? [:])
           p.keepToBudget(c, r.week, points(c), now: Date())
           let m = Dictionary(r.models.map { ($0.key, $0.meter.used) }) { max($0, $1) }
           words = try modelWords(o["--model"]!, Array(m.keys) + Array(p.models.keys))
-          v = verdict("Claude", week: r.week.used, session: r.session?.used, models: m, words: words, own: p.limits[c]!, whole: p.whole[c], p)
-          reading = ["weekly": tidy(r.week.used), "models": m.mapValues(tidy)]; if let s = r.session { reading["session"] = tidy(s.used) }; if let x = r.week.resets { reading["resets"] = ISO8601DateFormatter().string(from: x) }
+          v = verdict("Claude", week: r.week.used, session: r.session?.used, models: m, words: words, own: p.limits[c]!, whole: p.whole[c], payable: r.extra == true, p)
+          reading = ["weekly": tidy(r.week.used), "models": m.mapValues(tidy)]; if let s = r.session { reading["session"] = tidy(s.used) }; if let x = r.week.resets { reading["resets"] = ISO8601DateFormatter().string(from: x) }; if let x = r.extra { reading["extra_usage"] = x }
         } else { let r = try codexReading(fresh: fresh); at = r.at
           p = try effective(raw, task: task, resets: r.week.resets.map { [c: $0] } ?? [:])
           p.keepToBudget(c, r.week, points(c), now: Date())
-          v = verdict("Codex", week: r.week.used, session: r.short?.used, own: p.limits[c]!, p)
-          if v.ok, try creditsChanged(r.credits) { v.ok = false; v.why = "the Codex credit balance changed. The owner should look into it, then accept it in the app" }
+          v = verdict("Codex", week: r.week.used, session: r.short?.used, own: p.limits[c]!, payable: r.hasCredits, p)
+          if v.ok, !p.paid, try creditsChanged(r.credits) { v.ok = false; v.finish = false; v.why = "the Codex credit balance changed. The owner should look into it, then accept it in the app" }
           reading = ["weekly": tidy(r.week.used)]; if let s = r.short { reading["session"] = tidy(s.used) }; if let x = r.week.resets { reading["resets"] = ISO8601DateFormatter().string(from: x) } }
+        if let x = paidRisk(c, extra: extra, keys: ProcessInfo.processInfo.environment, p), v.ok || x.sure { v = Verdict(ok: false, why: x.why, used: v.used, limit: nil, finish: !x.sure) }
         if !v.ok, p.byBudget.contains(c), v.limit == p.limits[c] { v.why += ". That is today’s budget" }
         note(v)
-        var d: [String: Any] = ["verdict": v.ok ? "ok" : "hold", "why": v.why, "seconds_old": Int(Date().timeIntervalSince(at)), "reading": reading, "limit": tidy(p.limits[c]!), "limits_on": p.enabled, "policy": p.status.hasPrefix("exception until") && !p.freed.contains(c) && (c != "claude" || p.freedModels.isDisjoint(with: words)) ? "general, because the exception for \(task ?? "") does not cover \(c)" : p.status]
+        var d: [String: Any] = ["verdict": v.ok ? "ok" : "hold", "why": v.why, "seconds_old": Int(Date().timeIntervalSince(at)), "reading": reading, "limit": tidy(p.limits[c]!), "limits_on": p.enabled, "paid_usage_allowed": p.paid, "policy": p.status.hasPrefix("exception until") && !p.freed.contains(c) && (c != "claude" || p.freedModels.isDisjoint(with: words)) ? "general, because the exception for \(task ?? "") does not cover \(c)" : p.status]
         if !v.ok { d["may_finish_current_work"] = v.finish }; if let t = task { d["task"] = t; if t != asked { d["asked_for"] = asked }; if let s = sprints(raw).first(where: { $0.name == t }), !s.about.isEmpty { d["task_description"] = s.about } }
         if let n = p.day[c] { d["day_of_week_plan"] = n }
         out(d); return v.ok ? 0 : 3

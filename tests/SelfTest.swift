@@ -17,6 +17,9 @@ func selftest(_ part: String?) -> Bool {
   t("Any model limits Claude reports", many.models.map(\.name) == ["Sonnet", "Opus"] && many.models.map(\.meter.used) == [20, 30] && many.session?.used == 5 && plain.models.isEmpty)
   t("Reset across new year", parseReset("Jan 4 at 3:30pm (America/Los_Angeles)", now: d("2026-12-30T10:00:00")) == d("2027-01-04T15:30:00"))
   func fails(_ data: Data, _ err: String = "") -> String { do { _ = try parseClaude(json: data, stderr: err, now: now); return "none" } catch ReadError.signIn { return "signIn" } catch ReadError.spent { return "spent" } catch { return "other" } }
+  func ex(_ s: String) -> Bool? { extraUsage(Data(s.utf8), now: now) }; let ms = now.timeIntervalSince1970 * 1000 - 60000
+  func report(_ x: String) -> String { #"{"oauthAccount":{"accountUuid":"a"},"cachedUsageUtilization":{"fetchedAtMs":\#(ms),"accountUuid":"a","utilization":{"extra_usage":\#(x)}}}"# }
+  t("Paid extra usage: on, off or not known", ex(report(#"{"is_enabled":true}"#)) == true && ex(report(#"{"is_enabled":false}"#)) == false && ex(report("null")) == nil && ex(report(#"{"is_enabled":0}"#)) == nil && ex("") == nil)
   t("Signed out", fails(cj("Not logged in · Please run /login")) == "signIn"); t("Changed report is refused", fails(cj("Something new")) == "other"); t("A paid check stops checks", fails(cj(good, cost: 0.01)) == "spent"); t("An unbilled request is only an error", fails(cj(good, turns: 1)) == "other"); t("Empty answer", fails(Data()) == "other")
   t("99.6% used is not 0 left", Meter(used: 99.6).left == 1 && Meter(used: 100).left == 0)
   let exp = d("2026-12-25T21:30:00").timeIntervalSince1970
