@@ -173,7 +173,7 @@ class Checks(Case):
         self.claude(week=20); self.check("claude", "--model", "opus"); f = self.d / ".claude.json"; self.claude(week=26); f.write_text(json.dumps({"oauthAccount": {"accountUuid": "second"}})); self.assertEqual(self.run_it("--check", "claude", "--model", "opus", "--fresh")[0], 3); self.assertNotIn("extra_usage", json.loads(self.run_it("--check", "claude", "--model", "opus", "--fresh")[1])["reading"])
 
     def test_figures_with_a_date_replace_figures_without(self):
-        f = self.d / ".claude.json"; self.claude(week=91); f.unlink(); self.check("claude", "--model", "opus"); self.claude(week=20); self.extra(age=90); self.assertEqual(self.run_it("--check", "claude", "--model", "opus", "--fresh")[0], 0); self.assertNotIn("91", (self.data / "history-claude.json").read_text())
+        f = self.d / ".claude.json"; self.claude(week=91); f.unlink(); self.check("claude", "--model", "opus"); self.claude(week=20); self.extra(age=90); self.assertEqual(self.run_it("--check", "claude", "--model", "opus", "--fresh")[0], 0); self.assertEqual([x["used"] for x in json.loads((self.data / "history-claude.json").read_text())], [20])
 
     def test_zero_is_zero_however_it_is_written(self):
         self.codex(credits="0.00"); self.assertEqual(self.check("codex")[0], "ok"); self.codex(credits={"hasCredits": False, "unlimited": False, "balance": None})
