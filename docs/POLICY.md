@@ -1,14 +1,16 @@
-# Your usage policy
+# Your limits
 
-`usage-policy.json` is the one place your limits live. Point instructions at it instead of copying numbers, which go stale.
+The app's Limits, Budget and Sprints pages set everything here. This page is for people and agents who want to know how it works, or who prefer to edit the file. It is `~/Library/Application Support/Usage Widget/usage-policy.json`.
 
-The widget shows the percentage **left**. The policy uses the percentage **used**. A limit of 80 means stop when 20% is left.
+The app shows what is **left** in large numbers. Limits use the percentage **used**. A limit of 80 means stop when 20% is left.
 
 ```json
 {
   "enabled": true,
+  "hold": false,
   "claude": 80,
   "codex": 60,
+  "daily": {"claude": [15, 30, 45, 60, 75, 85, 95]},
   "reserve": 2,
   "model_limits": {"fable": 50},
   "task_caps": {"nightly-review": {"claude": 40}},
@@ -19,11 +21,14 @@ The widget shows the percentage **left**. The policy uses the percentage **used*
 | Setting | What it does |
 |---|---|
 | `enabled` | `false` turns your own limits off. The provider's limits still apply. |
+| `hold` | `true` answers `hold` to every check. It is the Hold New Work button. |
 | `claude`, `codex` | The most of each weekly allowance to use, across every session on the account. |
+| `daily` | A limit for each of the seven days after the reset, in place of the single number. A day starts at the hour your week resets. If the reset time isn't known, the lowest of the seven applies. |
+| `budget` | How you share out what is left. See [below](#a-budget-for-each-day). |
 | `reserve` | Points kept back to finish work already under way. With 80 and 2, new work stops at 78 and everything stops at 80. |
 | `model_limits` | A limit for models whose name contains this word. If Claude reports a separate weekly figure for the model, it is compared with that. Otherwise it is compared with the overall week. |
 | `task_caps` | A tighter limit for one named task. A cap can never raise a limit. |
-| `exceptions` | A limit you approve for one named task, for up to seven days. It can be higher. |
+| `exceptions` | A sprint budget: limits you approve for one named piece of work, for up to seven days. They can be higher. See [below](#a-sprint-budget). |
 
 ## Checking
 
@@ -31,36 +36,77 @@ The widget shows the percentage **left**. The policy uses the percentage **used*
 usage-check --policy                                     # the limits in force
 usage-check --check claude --model claude-opus-5-6
 usage-check --check codex --task nightly-review
+usage-check --sprints                                    # each sprint, what it covers and its limits
+usage-check --handoff nightly-review                     # the text to paste into an agent
 ```
 
-`ok` exits with 0 and `hold` with 3. A reading is shared for one minute so that many agents checking together don't overload the provider. `--fresh` skips that. Anything missing, unreadable or invalid is a `hold`, never a guess. An unknown task name is a `hold` too, so a typo can't pick the wrong limit. So is a vague model name such as `best`: give the full name, for example `claude-opus-5-6`.
+`ok` exits with 0 and `hold` with 3. A reading is shared for one minute so that many agents checking together don't overload the provider. `--fresh` skips that. Anything missing, unreadable or invalid is a `hold`, never a guess. So is an unknown task name, and so is a vague model name such as `best`: give the full name, for example `claude-opus-5-6`.
 
-## An exception
+The answer also says which rule applied (`policy`), the reason (`why`) and, on a hold, whether work under way may finish (`may_finish_current_work`). `--policy` gives the path of the file it read (`file`) and whether this is a separate test copy (`separate_copy`).
+
+## A budget for each day
+
+```json
+"budget": {
+  "enforce": false,
+  "claude": {"week_ends_utc": "2030-01-14T17:00:00Z", "days": {"5": 20}}
+}
+```
+
+Without this, what is left is divided evenly across the days until the reset. `days` holds only the days you set yourself, where 1 is the day after the reset and the number is that day's share of the week. The rest share what remains. They apply to one week, the one ending at `week_ends_utc`.
+
+With `enforce` on, checks stop at today's budget or the usual limit, whichever is lower. A sprint's own limit replaces both for that sprint. The budget covers the whole account, not one model.
+
+Today's use is worked out from readings the app keeps for eight days. If it had no reading for more than 12 hours across the start of a day, it can't tell which day that use belongs to, so it doesn't count it against today. The page says when today is counted from.
+
+## A sprint budget
+
+Add one from the menu bar or the Sprints page, ask an agent, use the command, or edit the file. All four write the same thing.
+
+```sh
+usage-check --add-sprint "Launch sprint" --limit claude=75 --limit fable=90 --until 2d \
+  --about "The launch app and its website, not the blog" --approved "What the owner said"
+usage-check --edit-sprint launch-sprint --limit codex=60 --approved "What the owner said"
+usage-check --edit-sprint launch-sprint --rename "Spring release" --approved "What the owner said"
+usage-check --remove-sprint spring-release
+```
+
+`--limit codex=usual` goes back to the usual limit. `--until` takes `2d`, `12h`, or a date and time such as `"2030-01-09 17:00"`.
 
 ```json
 "exceptions": {
-  "launch-week": {
+  "launch-sprint": {
     "starts_utc": "2030-01-07T09:00:00Z",
     "expires_utc": "2030-01-09T09:00:00Z",
-    "limits": {"codex": 90},
+    "limits": {"claude": 75},
+    "model_limits": {"fable": 90},
+    "description": "The launch app and its website, not the blog",
+    "also_known_as": ["spring-release"],
     "approval": "Who approved it, when, and for what"
   }
 }
 ```
 
-It applies only to `--task launch-week`, only to the providers listed, and only between those times. Then the usual limits return. The percentage is a total for the account, not an extra amount.
+It applies only to `--task launch-sprint`, only to the programs and models listed, and only between those times. Then the usual limits return. The percentage is a total for the account, not an extra amount.
+
+- **`model_limits`** covers one Claude model for this sprint. That model also counts toward Claude, so Claude's limit still applies. You need `limits`, `model_limits` or both.
+- **`description`** says what the work is. Agents see it in `--sprints`, in each check for the sprint and in the text to paste.
+- **`also_known_as`** holds earlier names. Renaming a sprint adds the old one, and agents using it still find the sprint. Capitals and spaces in a name don't matter. A name that could mean two sprints is a `hold`.
+- **`added_by`** is filled in when an agent sets the sprint. The app then alerts the owner.
+
+The command asks for `--approved` so there is a record. It can't tell whether the owner really said it, which is why the app alerts them.
 
 ## Paid credits
 
-The first Codex check remembers your credit balance. If the balance changes later, Codex checks answer `hold` until you look into it and run `usage-check --accept-credits`. If Codex reports no balance, this check does nothing.
+The first Codex check remembers your credit balance. If the balance changes later, Codex checks answer `hold` until you accept the new one in the app or run `usage-check --accept-credits`. If Codex reports no balance, this does nothing.
 
-The checker can't see whether paid extra usage is on. Check that in your account settings.
+The app can't see whether paid extra usage is on. Check that in your account settings.
 
-If a Claude check ever reports a cost, Claude checks stop until you run `usage-check --resume-claude`. Update Claude Code first.
+If a Claude check ever reports a cost, Claude checks stop until you choose Resume Claude Checks in the app or run `usage-check --resume-claude`. Update Claude Code first.
 
 ## Rules that make it work
 
-1. **Only the owner changes limits**, approves exceptions, accepts a credit change, resumes stopped checks or uses a reset.
+1. **Only the owner changes limits**, approves sprints, accepts a credit change, resumes stopped checks or uses a reset.
 2. **A reset is not permission.** Unused allowance is not a reason to start more work.
 3. **When in doubt, stop.** A failed check means pause and tell the owner.
 4. **Subscription only.** Never fall back to an API key or paid credits to get around a hold.

@@ -1,57 +1,72 @@
 #!/bin/sh
-# Installs or updates the widget and the usage checker. Your own policy, dates and settings are kept.
-#   ./install.sh                 install to ~/UsageWidget, start it now and at every login
-#   ./install.sh --no-start      build and copy only
-#   USAGE_WIDGET_HOME=/some/folder ./install.sh
+# Builds Usage Widget on this Mac and installs or updates it. Your limits, dates and settings are kept.
+#   ./install.sh               build, install, open it, and start it at each login
+#   ./install.sh --no-start    build and install only
+#   ./install.sh --uninstall   remove the app, the command and the login item, and keep your settings
+# It needs no administrator password and downloads nothing.
 set -eu
 cd "$(dirname "$0")"
-HERE=$(pwd); DEST="${USAGE_WIDGET_HOME:-$HOME/UsageWidget}"; LABEL=local.usage-widget; START=yes
-case "${1:-}" in "") ;; --no-start) START=no ;; *) echo "Use: ./install.sh [--no-start]"; exit 2 ;; esac
-case "$DEST" in /*) ;; *) echo "USAGE_WIDGET_HOME must be a full path."; exit 2 ;; esac
-case "$DEST" in *[\&\<\>\"]*) echo "The folder name can't contain & < > or quotes."; exit 2 ;; esac
-[ "$(uname -s)" = Darwin ] || { echo "The widget needs a Mac."; exit 1; }
-[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || { echo "The widget needs macOS 15 or later."; exit 1; }
-xcrun --find swiftc >/dev/null 2>&1 || { echo "Install Apple's command line tools first: xcode-select --install"; exit 1; }
-[ "$DEST" != "$HERE" ] || { echo "Choose a folder other than this one."; exit 1; }
+MODE=install; START=yes
+case "${1:-}" in "") ;; --no-start) START=no ;; --uninstall) MODE=uninstall ;; *) echo "Use: ./install.sh [--no-start | --uninstall]"; exit 2 ;; esac
+[ "$(uname -s)" = Darwin ] || { echo "Usage Widget needs a Mac."; exit 1; }
 
-# Never write over a different app or an unrelated folder.
-ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" widget/Info.plist)
-if [ -d "$DEST/Usage Widget.app" ]; then
-  OLD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$DEST/Usage Widget.app/Contents/Info.plist" 2>/dev/null || true)
-  [ "$OLD" = "$ID" ] || { echo "$DEST already holds a different Usage Widget ($OLD). Nothing was changed. Set USAGE_WIDGET_HOME to another folder."; exit 1; }
-elif [ -d "$DEST" ] && [ -n "$(ls -A "$DEST")" ]; then
-  echo "$DEST already exists and holds something else. Nothing was changed. Set USAGE_WIDGET_HOME to another folder."; exit 1
+NAME="Usage Widget"; ID=local.usage-widget.UsageWidget
+APPS="${USAGE_WIDGET_APPS:-/Applications}"; [ -w "$APPS" ] || APPS="$HOME/Applications"
+APP="$APPS/$NAME.app"; COMMAND="$HOME/.local/bin/usage-check"; LOGIN="$HOME/Library/LaunchAgents/local.usage-widget.plist"
+DATA="${USAGE_WIDGET_HOME:-$HOME/Library/Application Support/$NAME}"
+MARK="# Usage Widget command"
+
+app_id() { /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Contents/Info.plist" 2>/dev/null || true; }
+stop() { # the copy at this path only
+  pkill -f "^$1/Contents/MacOS/UsageWidget" 2>/dev/null || return 0
+  for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "^$1/Contents/MacOS/UsageWidget" >/dev/null || return 0; sleep 0.3; done; }
+
+# Never replace something that isn't ours.
+if [ -e "$APP" ] && [ "$(app_id "$APP")" != "$ID" ]; then echo "$APP is a different app. Nothing was changed."; exit 1; fi
+if [ -e "$COMMAND" ] && ! grep -q "$MARK" "$COMMAND"; then echo "$COMMAND is a different program. Nothing was changed."; exit 1; fi
+
+if [ "$MODE" = uninstall ]; then
+  stop "$APP"; [ ! -e "$LOGIN" ] || launchctl bootout "gui/$(id -u)/local.usage-widget" 2>/dev/null || true
+  rm -f "${LOGIN:?}" "${COMMAND:?}"; rm -rf "${APP:?}"
+  echo "Usage Widget is removed. Your settings are still in $DATA."
+  echo "If an agent's instructions mention usage-check, remove that rule too."; exit 0
 fi
 
-mkdir -p "$DEST/data"
-# Remember where claude and codex are, since a login item does not see your shell's PATH.
-: > "$DEST/data/tool-dirs.txt"; FOUND=""
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || { echo "Usage Widget needs macOS 15 or later."; exit 1; }
+xcrun --find swiftc >/dev/null 2>&1 || { echo "Apple's command line tools are missing. Run: xcode-select --install"; echo "A window opens for the person at this Mac to approve. Then run this again."; exit 1; }
+
+app/build.sh "$PWD/build"
+mkdir -p "$APPS" "$DATA/data" "$HOME/.local/bin"
+
+# Remember where claude and codex are, since an app does not see your shell's PATH.
+: > "$DATA/data/tool-dirs.txt"; FOUND=""
 for t in claude codex; do
   P=$(command -v "$t" || true)
-  case "$P" in /*) dirname "$P" >> "$DEST/data/tool-dirs.txt"; FOUND="$FOUND $t" ;; esac
+  case "$P" in /*) dirname "$P" >> "$DATA/data/tool-dirs.txt"; FOUND="$FOUND $t" ;; esac
 done
+
+# The first version kept everything in ~/UsageWidget. Bring its settings along, once, and point its command here.
+OLD="$HOME/UsageWidget"
+if [ "$(app_id "$OLD/$NAME.app")" = "$ID" ] && [ -f "$OLD/usage-check" ]; then
+  stop "$OLD/$NAME.app"
+  for f in usage-policy.json dates.json data/state.json data/codex-credits.json data/claude-stopped; do
+    if [ -e "$OLD/$f" ] && [ ! -e "$DATA/$f" ]; then cp "$OLD/$f" "$DATA/$f"; fi; done
+  MOVED=yes
+else MOVED=no; fi
+
+stop "$APP"; rm -rf "${APP:?}"; ditto "build/$NAME.app" "$APP"
+{ echo "#!/bin/sh"; echo "$MARK"
+  [ -z "${USAGE_WIDGET_HOME:-}" ] || echo "export USAGE_WIDGET_HOME=\"$DATA\""
+  echo "exec \"$APP/Contents/MacOS/UsageWidget\" usage-check \"\$@\""; } > "$COMMAND.new"
+chmod +x "$COMMAND.new"; mv -f "$COMMAND.new" "$COMMAND"
+if [ "$MOVED" = yes ]; then cp "$COMMAND" "$OLD/usage-check"; chmod +x "$OLD/usage-check"; echo "Your limits and dates from $OLD were brought along. You can put that folder in the Trash once no agent instructions mention it."; fi
+
+"$COMMAND" --init || echo "The first limits file could not be created. Open the app to see why."
+
+echo "Installed $APP"
+echo "Installed $COMMAND"
 [ -n "$FOUND" ] || echo "Note: neither claude nor codex was found. Install one, sign in, then run this again."
-
-widget/build.sh "$DEST"
-cp usage-check Uninstall.command docs/POLICY.md docs/AGENT-INSTRUCTIONS.md "$DEST/"; chmod +x "$DEST/usage-check" "$DEST/Uninstall.command"
-[ -e "$DEST/usage-policy.json" ] || cp usage-policy.example.json "$DEST/usage-policy.json"
-[ -e "$DEST/dates.json" ] || cp dates.example.json "$DEST/dates.json"
-
-if [ "$START" = no ]; then echo "Installed in $DEST. Not started."; exit 0; fi
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"; mkdir -p "$HOME/Library/LaunchAgents"
-cat > "$PLIST" <<P
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>$LABEL</string>
-<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>$DEST/Usage Widget.app</string></array>
-<key>RunAtLoad</key><true/>
-<key>LimitLoadToSessionType</key><string>Aqua</string>
-</dict></plist>
-P
-plutil -lint -s "$PLIST"
-pkill -f "$DEST/Usage Widget.app/Contents/MacOS/UsageWidget" 2>/dev/null && sleep 1 || true
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "Installed in $DEST and started. Look on your desktop, and choose Allow when macOS asks about notifications."
-echo "Set your limits in $DEST/usage-policy.json, or run: $DEST/usage-check --set claude=80"
+[ "$START" = yes ] || { echo "Not started."; exit 0; }
+if [ -n "${USAGE_WIDGET_HOME:-}" ]; then open --env USAGE_WIDGET_HOME="$DATA" "$APP"; else open "$APP"; fi
+echo "Started. The window is open, and the widget is on the desktop. It will start at each login; Settings in the app turns that off."
+echo "If macOS asks about notifications, choose Allow."

@@ -5,3 +5,5 @@
 /build/
 __pycache__/
 .DS_Store
+# Working notes, test feedback and plans stay on your Mac.
+/private/

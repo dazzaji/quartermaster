@@ -4,14 +4,13 @@ import AppKit
 final class Draft: ObservableObject { @Published var adding = false; @Published var name = ""; @Published var due = Date()
   @Published var otherFor: String?; @Published var number = ""; @Published var unit = "h" }
 
-/// An ordinary window for choosing when to be reminded, correcting dates and adding your own. Every change is saved at once.
+/// The page for choosing when to be reminded, correcting dates and adding your own. Every change is saved at once.
 struct RemindersView: View { @ObservedObject var m: Model; @ObservedObject var d: Draft
   static func newDue() -> Date { Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: Date().addingTimeInterval(7 * 86400))! }
   var body: some View { VStack(spacing: 0) {
-      ScrollView { VStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: 0) {
         if m.items.isEmpty { Text("Nothing is due.").foregroundStyle(.secondary).padding(20) }
-        ForEach(m.items, id: \.id) { i in row(i).padding(.horizontal, 20).padding(.vertical, 13); Divider().padding(.leading, 20) } } }
-      Divider()
+        ForEach(m.items, id: \.id) { i in row(i).padding(.horizontal, 20).padding(.vertical, 13); Divider().padding(.leading, 20) } }
       VStack(alignment: .leading, spacing: 12) {
         if d.adding { HStack(spacing: 10) { TextField("What is it? For example, free Codex reset", text: $d.name).textFieldStyle(.roundedBorder).onSubmit(add)
             Text("Expires"); DatePicker("Expires", selection: $d.due, in: Date()..., displayedComponents: [.date, .hourAndMinute]).labelsHidden().fixedSize()
@@ -19,7 +18,7 @@ struct RemindersView: View { @ObservedObject var m: Model; @ObservedObject var d
         HStack { Text("Send day reminders at"); Picker("Send day reminders at", selection: Binding(get: { m.hour }, set: { m.setHour($0) })) { ForEach(6..<23) { h in Text(clock(h)).tag(h) } }.labelsHidden().fixedSize()
           Spacer(); if !d.adding { Button("Add an Item…") { d.name = ""; d.due = Self.newDue(); d.adding = true }.disabled(m.datesBroken) } }
       }.padding(.horizontal, 20).padding(.vertical, 14)
-    }.font(.system(size: 13)).frame(minWidth: 680, minHeight: 420) }
+    }.font(.system(size: 13)) }
   var trimmed: String { d.name.trimmingCharacters(in: .whitespacesAndNewlines) }
   func add() { guard !trimmed.isEmpty else { return }; m.addOwn(trimmed, d.due); d.adding = false }
   func clock(_ h: Int) -> String { h == 12 ? "noon" : h < 12 ? "\(h) AM" : "\(h - 12) PM" }
@@ -67,12 +66,4 @@ extension Model {
   /// After a change, times already gone by must not arrive as late alerts.
   private func settle(_ key: String?) { now = Date(); let gone = allItems.filter { key == nil || $0.key == key }.flatMap { i in i.alerts.filter { $0.at <= now }.map(\.id) }
     saved.shown += gone.filter { !saved.shown.contains($0) }; save() }
-}
-
-final class RemindersWindow { private var w: NSWindow?; let draft = Draft()
-  func show(_ m: Model) {
-    if w == nil { let n = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-      n.title = "Reminders"; n.isReleasedWhenClosed = false; n.contentView = NSHostingView(rootView: RemindersView(m: m, d: draft)); n.center(); w = n }
-    m.now = Date(); NSApp.activate(ignoringOtherApps: true); w!.makeKeyAndOrderFront(nil) }
-  var window: NSWindow? { w }
 }

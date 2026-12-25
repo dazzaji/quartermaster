@@ -1,165 +1,182 @@
 # Usage Widget
 
-See how much of your weekly Claude and Codex allowance is left, on your Mac desktop, and set your own limits that your coding agents check before they start work.
+A Mac app that shows how much of your weekly Claude and Codex allowance is left, and lets you set limits that your coding agents check before they start work.
 
-![The strip](docs/images/strip.png)
+![The app window](docs/images/usage.png)
 
-![The detailed view](docs/images/open.png)
+A thin widget stays on your desktop. Click it for details.
+
+![The desktop widget](docs/images/strip.png)
+
+What is left also shows in the menu bar, and turns orange when it is dropping fast. Click it to see how fast, and which agents have checked. If your menu bar is full, macOS can hide it behind the camera notch. The app then uses a narrower form, and offers **Show It** if that is still hidden.
+
+<img src="docs/images/menu.png" alt="The menu bar panel" width="320">
+
+## Install it
+
+There is nothing to download by hand and no App Store. Your own agent builds the app on your Mac, which takes a minute or two.
+
+**You need** a Mac with macOS 15 or later, and [Claude Code](https://code.claude.com) or Codex, signed in with your subscription.
+
+1. **Open Claude Code or Codex and paste this:**
+
+   ```text
+   Build and install Usage Widget from https://github.com/dazzaji/usage-widget. Read its AGENTS.md and follow it step by step. Tell me before anything needs my approval.
+   ```
+
+2. **Approve what it asks for.** It downloads this project, builds the app and puts it in Applications. If your Mac doesn't have Apple's free command line tools, a window from Apple asks to install them. Choose **Install** and tell your agent when it has finished. That can take a while.
+3. **Choose Allow** when macOS asks about notifications, so you get alerts.
+4. **Look for three things:** the app's window, a thin widget on your desktop, and two short lines at the top right of your screen. **Cl** is Claude and **Cx** is Codex, each with the percentage left.
+5. **Say yes when your agent offers to follow your limits.** It shows you the rule it wants to add to its instructions first. If you use both Claude Code and Codex, set up the other one from the Agents page.
+
+It never needs an administrator password, an API key or permission to record your screen. It starts at each login, which you can turn off in Settings.
+
+**To update later,** tell your agent: `Update Usage Widget and check that it works.` Your limits and settings are kept.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| Nothing at the top of the screen | Your menu bar may be full. Open the app and choose **Show It** on the Usage page. |
+| A dash, or "can't read" | Open Claude Code or Codex, sign in again, then choose **Check Now**. |
+| "Not found on this Mac" in Settings | That program isn't installed, or was installed later. Ask your agent to run `./install.sh` again. |
+| No alerts | System Settings > Notifications > Usage Widget. A Focus mode can hide them too. |
+| Anything else | Tell your agent: `Usage Widget isn't working. Follow "If something fails" in its AGENTS.md.` |
+
+### Or build it yourself
+
+In Terminal:
+
+```sh
+git clone https://github.com/dazzaji/usage-widget.git ~/usage-widget
+cd ~/usage-widget
+./install.sh
+```
+
+If it says Apple's command line tools are missing, run `xcode-select --install`, choose Install, and run `./install.sh` again. To update, run `git pull` and `./install.sh` in the same folder.
 
 ## Why
 
 A weekly allowance is easy to burn in two days, especially with several agents running at once. This is one easy way to stay within your subscription and spread it across the week:
 
-- **See it.** What is left is always on your desktop.
-- **Set a ceiling.** You choose how much of the week may be used so far.
+- **See it.** What is left is always on your desktop and in the menu bar.
+- **Share it out.** Divide what is left across the days until it resets.
+- **Set a ceiling.** You choose how much of the week may be used so far, day by day.
 - **Have agents stop there.** They check the ceiling before starting work, and pause and tell you when they reach it.
-
-It has two parts that share one folder:
-
-- **The widget** shows what is **left**, live. Click the strip for details, reset times and reminders.
-- **The checker**, `usage-check`, compares what is **used** with a policy you write, and answers `ok` or `hold`. Agents run it before new work.
 
 ## Good to know
 
 > [!NOTE]
 > This is an independent project, shared in case it's useful. It isn't made by, affiliated with or endorsed by Anthropic or OpenAI. Claude and Codex are their products.
 
-- **Your provider has the final word.** The widget repeats what Claude Code and Codex report. Your account's own usage page is the authority, especially for anything about billing.
+- **Your provider has the final word.** The app repeats what Claude Code and Codex report. Your account's own usage page is the authority, especially for anything about billing.
 - **Readings can stop working after an update.** They rely on how Claude Code and Codex report usage today, and either can change. If that happens you'll see "can't read" and `hold`, not a guess. Updating this project, or opening an issue, is the next step.
 - **Checking is designed to be free.** The Claude check names a model that doesn't exist, so a request that slipped through would have nothing to bill. As a second safeguard, checks stop by themselves if Claude Code ever reports a cost.
 - **Paid extra usage is a separate setting.** This project can't see or change it. If you want to stay strictly within your subscription, look at that setting in your Claude and Codex accounts.
 - **What it has been tried on:** macOS 26 on an Apple silicon Mac, with Claude Code 2.1.353 and Codex CLI 0.174.0. It should also work on macOS 15 and on Intel Macs, but that hasn't been tested. Reports are welcome.
 
-## Install
-
-You need macOS 15 or later, Apple's command line tools (`xcode-select --install`), and [Claude Code](https://code.claude.com), Codex or both, signed in with your subscription.
-
-```sh
-git clone https://github.com/dazzaji/usage-widget.git
-cd usage-widget
-./install.sh
-```
-
-This builds the widget on your Mac, puts it in `~/UsageWidget`, and starts it now and at each login. Choose **Allow** when macOS asks about notifications. To update later, run `git pull` and then `./install.sh` again. Your policy, dates and settings are kept.
-
-If you have only one of the two programs, only that one is shown.
-
-## Use the widget
-
-- **Click** the strip to open it, and the arrow at the top right to close it. **Drag** it anywhere.
-- **Reminders…** chooses when to be warned before something expires. Free Codex resets appear by themselves. Use **Add an Item…** for anything else, such as a bonus credit.
-- **•••** has Check Now, Send a Test Alert, Open Widget Folder and Quit.
-- You also get an alert at 20% left and when a limit is reached.
-- If alerts never appear, a Focus mode may be hiding them. Allow Usage Widget in System Settings > Focus.
-
-A dash or "can't read" means there is no current reading. The widget never shows an old number as current.
-
 ## Set your limits
 
-Your policy is one small file, `~/UsageWidget/usage-policy.json`. It uses the percentage **used**, so a ceiling of 80 leaves 20% untouched. It starts at 80 for both providers.
+![A limit for each day](docs/images/limits.png)
 
-```json
-{
-  "enabled": true,
-  "claude": 45,
-  "codex": 60,
-  "reserve": 2,
-  "model_limits": {},
-  "task_caps": {},
-  "exceptions": {}
-}
-```
-
-With this policy, new Claude work stops at 43% used. The 2 points in `reserve` are kept back to finish what is under way, and everything stops at 45%.
-
-```sh
-~/UsageWidget/usage-check                                          # what is used now
-~/UsageWidget/usage-check --check claude --model claude-opus-5-6   # may new work start?
-~/UsageWidget/usage-check --set claude=60                          # move the ceiling
-```
+Limits use the percentage **used**. The app starts with 80% for both, every day.
 
 ### Spread it across the week
 
-Start with a low ceiling and raise it a little each day. For example, counting from the day your allowance resets:
+On the Limits page, choose a plan and drag any day to adjust it. The limit then moves up by itself each day and starts over when your week resets.
 
 | Day | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---|---|---|---|---|---|---|
-| Even pace | 15 | 30 | 45 | 60 | 75 | 85 | 95 |
-| Big day on day 2, then ration | 15 | 60 | 60 | 65 | 75 | 85 | 95 |
+| **Even Pace** | 15 | 30 | 45 | 60 | 75 | 85 | 95 |
+| **Big Day** on day 2, then ration | 15 | 60 | 60 | 60 | 75 | 85 | 95 |
+| **One Weekly Ceiling** | 80 | 80 | 80 | 80 | 80 | 80 | 80 |
 
-On a big day, raise the ceiling much higher. Then hold it there, or raise it slowly, until the week catches up. You move the ceiling yourself with `--set`. Nothing raises it for you, and a weekly reset does not lower it, so set it again when a new week starts.
+On a big day the limit jumps ahead, then holds there until the even pace catches up. One Weekly Ceiling is a single limit for the whole week, not a fresh 80% each day.
 
-### Give a sprint its own limit
+**Keep 2% back** stops new work slightly early, so agents can finish what is under way. With a limit of 45, new work stops at 43 and everything stops at 45. If Claude reports a separate weekly figure for one model, you can give that model its own limit too.
 
-Suppose the general ceiling is 45, but this week's launch sprint may go further. Rather than raising the ceiling for everyone, approve an exception for that one task:
+**Hold New Work** on the Usage page tells every agent that checks to wait, whatever the numbers say.
 
-```json
-"exceptions": {
-  "launch-sprint": {
-    "starts_utc": "2030-01-07T09:00:00Z",
-    "expires_utc": "2030-01-09T09:00:00Z",
-    "limits": {"claude": 75},
-    "approval": "Approved by me on Jan 7 for the launch sprint only"
-  }
-}
+### Budget what is left
+
+![What is left, shared across the days](docs/images/budget.png)
+
+Limits say how far the whole week may go. The Budget page says how much each remaining day gets.
+
+If 90% is left with six days to go, each day gets 15%. Give Friday 20% and the other five get 14%. What you have already used can't be changed. If you go over today, the days after get less, and if you use less, they get more.
+
+The budget is a guide. Turn on **Hold agents to today's budget** and agents that check stop at it too, or at your usual limit if that comes first.
+
+### Give a sprint its own budget
+
+Suppose Claude's limit is 45% today, but a launch sprint may go further. There are two easy ways.
+
+**From the menu bar.** Click the percentages at the top of the screen, open **Sprint budgets** and choose **Add a Sprint**. Give it a name, type a percentage for Claude, Codex or a model such as Fable, and choose when it ends. Leave a box empty to keep the usual limit. Under the name you can describe the work, so an agent can tell which sprint you mean.
+
+<img src="docs/images/menu-sprint.png" alt="A sprint open in the menu bar panel, with its description and percentages" width="320">
+
+**Or ask your agent.** An agent you've set up can do it for you:
+
+```text
+Set a sprint budget called launch sprint. Claude 75%, Fable 90%, until Friday at 5 PM. It covers the launch app and its website, not the blog.
 ```
 
-Agents on the sprint add its name:
+The app alerts you when an agent sets or changes one, and shows which agent it was.
+
+Then choose **Copy for Agent** and paste that to each agent on the sprint. Nothing is sent to them by itself. They add the sprint's name to their checks:
 
 ```sh
-~/UsageWidget/usage-check --check claude --model claude-opus-5-6 --task launch-sprint
+~/.local/bin/usage-check --check claude --model claude-opus-5-6 --task launch-sprint
 ```
 
-For the sprint, new work stops at 73% and everything stops at 75%. All other work keeps the usual 43% and 45%. The exception ends by itself at the time you set, seven days at most. The 75% is a total for the whole account, not an extra 75%.
+For the sprint, new work stops at 73% and everything stops at 75%. All other work keeps the usual limit. The 75% is a total for the whole account, not an extra 75%. Fable has its own percentage and also counts toward Claude's.
 
-To hold a task to **less** than everyone else, use a cap instead:
+- **It ends by itself** at the time you set, seven days at most.
+- **You can rename it.** Agents that have the old name still find it.
+- **You can see whether it's working.** The Sprints page shows when an agent last checked for the sprint, and what one would be told now.
 
-```json
-"task_caps": {
-  "nightly-review": {"claude": 30}
-}
-```
+To hold a task to **less** than everything else, choose **Add a Cap** on the Sprints page.
 
-[POLICY.md](docs/POLICY.md) covers every setting, including limits for one model.
+Everything the app sets is in one small file you can also edit. [POLICY.md](docs/POLICY.md) explains it, along with every command.
 
-### Have your agents follow it
+## Have your agents follow it
 
-Paste this into your `CLAUDE.md` or `AGENTS.md`. The [full version](docs/AGENT-INSTRUCTIONS.md) covers more cases.
-
-```markdown
-Before starting substantial work or launching agents, run
-`~/UsageWidget/usage-check --check claude --model FULL_MODEL_NAME` (or `--check codex`).
-Add `--task launch-sprint` only for work I assigned to that sprint.
-On "hold", start nothing new, finish or save what is under way, and tell me why.
-If the check fails, pause and tell me. Never change the policy yourself.
-```
+On the Agents page, copy the setup prompt and paste it into Claude Code or Codex. The agent adds one rule to its standing instructions, shows you the change and runs a check to prove it works. Recent checks are listed below it.
 
 ### How far it is enforced
 
-- **In your scripts, it is a real gate.** `usage-check` exits with 0 for `ok` and 3 for `hold`, so this starts nothing once you reach the ceiling:
+- **In your scripts, it is a real gate.** `usage-check` exits with 0 for `ok` and 3 for `hold`, so this starts nothing once you reach the limit:
 
   ```sh
-  ~/UsageWidget/usage-check --check claude --model claude-opus-5-6 && claude --model claude-opus-5-6 -p "Review the open issues"
+  ~/.local/bin/usage-check --check claude --model claude-opus-5-6 && claude --model claude-opus-5-6 -p "Review the open issues"
   ```
 
 - **In a chat, it relies on the agent following your instructions.** It does not block a program that never runs the check, and it does not interrupt work already running.
-- **It needs the real model name.** Use a full name such as `claude-opus-5-6`. For a vague one such as `best`, it answers `hold`, because a separate limit for that model could be missed.
+- **It needs the real model name.** For a vague one such as `best`, it answers `hold`, because a separate limit for that model could be missed.
 
-## Privacy and checks
+## Reminders and alerts
 
-- It asks the `claude` and `codex` programs on your Mac for their own usage reports: Claude Code's `/usage` command and Codex's `account/rateLimits/read` request. Those programs use their own sign-ins and contact their own services.
+- You get an alert at 20% left and when a limit of your plan with Claude or OpenAI is reached.
+- The Reminders page warns you before something expires. Free Codex resets appear by themselves. Use **Add an Item** for anything else, such as a bonus credit.
+- If alerts never appear, a Focus mode may be hiding them. Allow Usage Widget in System Settings > Focus.
+
+The **weekly reset** happens by itself. A **full reset** is one you choose to use before it expires. The app shows them separately, never uses one for you, and says when each number was reported.
+
+A dash or "can't read" means there is no current reading. The app never shows an old number as current.
+
+## Privacy
+
+- The app asks the `claude` and `codex` programs on your Mac for their own usage reports: Claude Code's `/usage` command and Codex's `account/rateLimits/read` request. Those programs use their own sign-ins and contact their own services.
 - It never reads a saved login, a password or an API key, and it sends nothing anywhere else.
-- If Claude checks ever stop themselves, update Claude Code, then choose **Resume Claude Checks** from the widget's **•••** menu or run `usage-check --resume-claude`.
-- Readings, limits and dates stay in the install folder, and Git ignores them here.
+- Your limits, dates, readings and list of checks stay in `~/Library/Application Support/Usage Widget`.
 
-## Turn it off
+## Remove it
 
-- Until next login: **•••** > Quit Until Next Login.
-- For good: double-click `Uninstall.command` in `~/UsageWidget`, then put that folder in the Trash. If macOS won't open it, run `sh ~/UsageWidget/Uninstall.command` in Terminal instead. If agents still have the instructions, remove those too.
+Run `./install.sh --uninstall` in the project folder, or ask your agent to. Your settings stay until you put their folder in the Trash. If you set up an agent, remove its usage rule too.
 
 ## Work on it
 
-`widget/` holds the Swift app, `usage-check` is one Python file with no dependencies, and `tests/run.sh` runs everything. The tests open a separate copy of the widget for about 30 seconds, with made-up numbers and no alerts.
+The Swift code is in `app/`, with no dependencies and no need for Xcode. `tests/run.sh` runs everything. It opens separate copies of the app for about a minute, with made-up numbers and no alerts. [AGENTS.md](AGENTS.md) has the details.
 
 ## License
 

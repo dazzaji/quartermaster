@@ -2,26 +2,28 @@ import SwiftUI
 import AppKit
 import UserNotifications
 
+// The usage-check command is this same program, so agents and the app follow the same rules.
+if CommandLine.arguments.dropFirst().first == "usage-check" { signal(SIGPIPE, SIG_IGN); exit(usageCheck(Array(CommandLine.arguments.dropFirst(2)))) }
+
 #if UITEST
 let center: UNUserNotificationCenter? = nil   // the test copy never alerts
 #else
-let center: UNUserNotificationCenter? = CommandLine.arguments.count > 1 ? nil : .current()
+let center: UNUserNotificationCenter? = separate ? nil : .current()
 #endif
-/// The folder that holds the app, the dates and the policy: wherever the app was installed.
-let folder = ProcessInfo.processInfo.environment["USAGE_WIDGET_HOME"].map { URL(fileURLWithPath: $0) }
-  ?? (Bundle.main.bundlePath.hasSuffix(".app") ? Bundle.main.bundleURL.deletingLastPathComponent() : URL(fileURLWithPath: NSHomeDirectory() + "/UsageWidget"))
-let dataDir = folder.appendingPathComponent("data"), quiet = dataDir.appendingPathComponent("empty")
 
 struct Saved: Codable { var expanded = false; var x: Double?; var top: Double?; var used: [String: Int] = [:]; var shown: [String] = []; var levels: [String: Int] = [:]; var installed = Date(); var welcomed = false; var signInAlerted = false
   // Added later, so optional: an older saved file must still load.
-  var remind: [String: [String]]? = nil; var remindHour: Int? = nil }
+  var remind: [String: [String]]? = nil; var remindHour: Int? = nil; var widgetHidden: Bool? = nil; var loginAsked: Bool? = nil; var menuBarOff: Bool? = nil; var menuNarrow: Bool? = nil; var sprintsTold: [String]? = nil }
 
 final class Model: ObservableObject {
   @Published var claude: ClaudeReading?; @Published var codex: CodexReading?
   @Published var claudeFail: ReadError?; @Published var codexFail: ReadError?
   @Published var busy = false; @Published var now = Date(); @Published var showAll = false; @Published var datesBroken = false
+  @Published var menuHidden = false; var moveMenu: (() -> Void)?, typing: (() -> Void)?
   @Published var alertsOff = false; @Published var undo: String?
   @Published var saved = Saved()
+  @Published var rawPolicy: [String: Any]?; @Published var policyError: String?; @Published var checks: [Check] = []; @Published var history: [String: [Point]] = [:]
+  @Published var atLogin = FileManager.default.fileExists(atPath: Model.loginFile.path); var showWidget: ((Bool) -> Void)?
   var dates: [DateFile] = []
   /// Only the tools that are installed are read and shown.
   @Published var hasClaude = tool("claude") != nil; @Published var hasCodex = tool("codex") != nil
@@ -31,13 +33,14 @@ final class Model: ObservableObject {
   init() {
     try? FileManager.default.createDirectory(at: quiet, withIntermediateDirectories: true)
     if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Saved.self, from: d) { saved = s } else { save() }
-    reloadDates()
+    try? firstRun()
+    let dates = folder.appendingPathComponent("dates.json"); if !FileManager.default.fileExists(atPath: dates.path) { try? saveDates([], dates) }
+    reloadDates(); reloadPolicy()
   }
   func save() { if let d = try? JSONEncoder().encode(saved) { try? d.write(to: file, options: .atomic) } }
   // Shared with usage-check, so if either one stops Claude checks, both do.
-  private let stopFile = dataDir.appendingPathComponent("claude-stopped")
   var claudeStopped: Bool { FileManager.default.fileExists(atPath: stopFile.path) }
-  func stopClaude(_ on: Bool) { if on { try? Data().write(to: stopFile) } else { try? FileManager.default.removeItem(at: stopFile); claudeFail = nil } }
+  func resumeClaude() { try? FileManager.default.removeItem(at: stopFile); claudeFail = nil }
   func reloadDates() { do { dates = try loadDates(folder.appendingPathComponent("dates.json")); datesBroken = false } catch { datesBroken = true } }
 
   // A reading counts as current only while recent and before its own reset.
@@ -47,22 +50,22 @@ final class Model: ObservableObject {
   var allItems: [Item] { buildItems(dates, used: saved.used, claude: claude, codex: codex, remind: saved.remind ?? [:], hour: hour) }
   var items: [Item] { allItems.filter { $0.due > now } }
 
-  func refresh() {
+  func refresh(fresh: Bool = false) {
     #if UITEST
     return   // the test copy sets its own readings
     #else
-    guard !busy else { return }; busy = true; reloadDates(); hasClaude = tool("claude") != nil; hasCodex = tool("codex") != nil
-    let skip = claudeStopped, wantClaude = hasClaude, wantCodex = hasCodex
+    guard !busy else { return }; busy = true; reloadDates(); reloadPolicy(); hasClaude = tool("claude") != nil; hasCodex = tool("codex") != nil
+    let wantClaude = hasClaude, wantCodex = hasCodex
     DispatchQueue.global(qos: .utility).async {
       var c: Result<ClaudeReading, Error>?; let g = DispatchGroup()
-      if wantClaude && !skip { g.enter(); DispatchQueue.global(qos: .utility).async { c = Result { try readClaude(cwd: quiet) }; g.leave() } }
-      let x = wantCodex ? Result { try readCodex(cwd: quiet) } : nil; g.wait()
+      if wantClaude { g.enter(); DispatchQueue.global(qos: .utility).async { c = Result { try claudeReading(fresh: fresh) }; g.leave() } }
+      let x = wantCodex ? Result { try codexReading(fresh: fresh) } : nil; g.wait()
       DispatchQueue.main.async { self.now = Date(); self.busy = false
         switch c { case .success(let r)?: self.claude = r; self.claudeFail = nil; self.saved.signInAlerted = false
-          case .failure(let e)?: self.claudeFail = e as? ReadError ?? .other("Claude Code could not be started."); if case .spent = self.claudeFail! { self.stopClaude(true) }
-          case nil: self.claudeFail = wantClaude ? .spent : nil; if !wantClaude { self.claude = nil } }
+          case .failure(let e)?: self.claudeFail = e as? ReadError ?? .other("Claude Code could not be started.")
+          case nil: self.claudeFail = nil; self.claude = nil }
         switch x { case .success(let r)?: self.codex = r; self.codexFail = nil; case .failure(let e)?: self.codexFail = e as? ReadError ?? .other("Codex could not be started."); case nil: self.codex = nil; self.codexFail = nil }
-        self.save(); self.alerts() } } 
+        self.reloadPolicy(); self.save(); self.alerts() } }
     #endif
   }
 
@@ -70,7 +73,7 @@ final class Model: ObservableObject {
   func undoMark() { if let u = undo { saved.used[u] = max(0, (saved.used[u] ?? 0) - 1); undo = nil; save() } }
 
   // MARK: Alerts
-  func tick() { now = Date(); alerts() }
+  func tick() { now = Date(); reloadPolicy(); alerts() }
   func alerts() {
     guard let c = center else { return }
     c.getNotificationSettings { s in DispatchQueue.main.async {
@@ -78,6 +81,7 @@ final class Model: ObservableObject {
       guard s.authorizationStatus == .authorized else { return }   // nothing is marked as shown until it can be shown
       if !self.saved.welcomed { self.saved.welcomed = true; self.post("Usage Widget alerts are on", "This is a test. You will get alerts here for deadlines and low usage.") }
       for a in dueAlerts(self.allItems, now: self.now, installed: self.saved.installed, shown: Set(self.saved.shown)) { self.post(a.title, a.body); self.saved.shown += a.ids }
+      if let raw = self.rawPolicy { let l = sprints(raw); for a in sprintNews(l, told: self.saved.sprintsTold ?? []) { self.post(a.title, a.body) }; self.saved.sprintsTold = l.filter { $0.by != nil }.map(\.mark) }
       func level(_ kind: String, _ label: String, _ m: Meter?) { guard let m else { return }; var l = self.saved.levels[kind] ?? 0
         if let a = levelAlert(kind: kind, label: label, meter: m, level: &l, items: self.items, now: self.now) { self.post(a.title, a.body) }; self.saved.levels[kind] = l }
       level("claude", "Claude", self.claudeNow?.week); for x in self.claudeNow?.models ?? [] { level(x.key, x.name, x.meter) }; level("codex", "Codex", self.codexNow?.week)
@@ -99,7 +103,7 @@ final class Model: ObservableObject {
       case .other(let w): return Banner(title: "Can’t read Claude usage", text: w + " Trying again every 10 minutes.", tone: .warn, icon: "exclamationmark.circle.fill") } }
     if codexNow == nil, let f = codexFail { var w = "Codex could not report usage."; if case .other(let x) = f { w = x }
       return Banner(title: "Can’t read Codex usage", text: w + " Trying again every 10 minutes.", tone: .warn, icon: "exclamationmark.circle.fill") }
-    if datesBroken { return Banner(title: "Can’t read the dates file", text: "Check dates.json in the UsageWidget folder.", tone: .warn, icon: "calendar.badge.exclamationmark") }
+    if datesBroken { return Banner(title: "Can’t read the dates file", text: "Check dates.json. Settings shows where it is.", tone: .warn, icon: "calendar.badge.exclamationmark") }
     guard let i = items.first else { return nil }
     let today = Calendar.current.isDate(i.due, inSameDayAs: now)
     let tail = i.note == nil ? " \(i.verb) \(stamp(i.due, "h:mm a")), in \(countdown(i.due, now))." : ""
@@ -188,7 +192,7 @@ final class Panel: NSPanel {
     default: super.sendEvent(e) } } }
 
 final class App: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-  let m = Model(), reminders = RemindersWindow(); var panel: Panel!; let glass = NSVisualEffectView(); var size = CGSize(width: 318, height: 41)
+  let m = Model(), main = MainWindow(); var bar: MenuBar!; var panel: Panel!; let glass = NSVisualEffectView(); var size = CGSize(width: 318, height: 41)
   func applicationDidFinishLaunching(_ n: Notification) {
     center?.delegate = self
     panel = Panel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -200,7 +204,10 @@ final class App: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
     for v in [shade, host] as [NSView] { v.frame = glass.bounds; v.autoresizingMask = [.width, .height]; glass.addSubview(v) }
     panel.contentView = glass; panel.menuFor = { [weak self] in self!.menu() }
     panel.moved = { [weak self] in guard let s = self else { return }; s.m.saved.x = s.panel.frame.minX; s.m.saved.top = s.panel.frame.maxY; s.m.save(); s.place() }
-    place(); panel.orderFrontRegardless()
+    place(); m.showWidget = { [weak self] in $0 ? self?.panel.orderFrontRegardless() : self?.panel.orderOut(nil) }; if m.widgetOn { panel.orderFrontRegardless() }
+    NSApp.mainMenu = mainMenu(); bar = MenuBar(m, open: { [weak self] p in guard let s = self else { return }; s.main.show(s.m, p) }, menu: { [weak self] in self!.menu() })
+    if !separate && m.saved.loginAsked != true { m.setLogin(true); m.saved.loginAsked = true; m.save() }   // on from the first run; Settings turns it off
+    if !CommandLine.arguments.contains("--background") { main.show(m, nil) }
     center?.requestAuthorization(options: [.alert, .sound]) { ok, e in
       try? "\(Date()) allowed: \(ok) \(e.map { "\($0)" } ?? "")\n".write(to: dataDir.appendingPathComponent("alerts-status.txt"), atomically: true, encoding: .utf8)
       DispatchQueue.main.async { self.m.alerts() } }
@@ -210,6 +217,8 @@ final class App: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in self.m.tick(); DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.m.refresh() } }
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in self.place() }
   }
+  /// Opening the app again brings up its window.
+  func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { main.show(m, nil); return false }
   /// Keeps the top left corner where it was put, and the whole widget on screen.
   func place() {
     let main = NSScreen.screens.first?.visibleFrame ?? .zero; var x = m.saved.x ?? Double(main.minX) + 172, top = m.saved.top ?? Double(main.maxY) - 33
@@ -221,17 +230,14 @@ final class App: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
   func toggle() { m.saved.expanded.toggle(); if !m.saved.expanded { m.showAll = false }; m.save() }
   func menu() -> NSMenu { let n = NSMenu(); n.autoenablesItems = false
     func add(_ t: String, _ s: Selector) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; n.addItem(i) }
-    add("Check Now", #selector(check)); if m.claudeStopped { add("Resume Claude Checks", #selector(resume)) }; add(m.saved.expanded ? "Show Less" : "Show Details", #selector(flip)); add("Reminders…", #selector(remind)); add("Send a Test Alert", #selector(test)); add("Open Widget Folder", #selector(openFolder)); n.addItem(.separator()); add("Quit Until Next Login", #selector(quit)); return n }
-  @objc func check() { m.refresh() }; @objc func flip() { toggle() }; @objc func quit() { NSApp.terminate(nil) }; @objc func openFolder() { NSWorkspace.shared.open(folder) }
-  @objc func resume() { m.stopClaude(false); m.refresh() }
-  @objc func remind() { reminders.show(m) }
+    add("Open Usage Widget", #selector(openApp)); n.addItem(.separator()); add("Check Now", #selector(check)); if m.claudeStopped { add("Resume Claude Checks", #selector(resume)) }; add(m.saved.expanded ? "Show Less" : "Show Details", #selector(flip)); add("Reminders…", #selector(remind)); add("Send a Test Alert", #selector(test)); n.addItem(.separator()); add(m.atLogin ? "Quit Until Next Login" : "Quit", #selector(quit)); return n }
+  @objc func check() { m.refresh(fresh: true) }; @objc func flip() { toggle() }; @objc func quit() { NSApp.terminate(nil) }; @objc func openApp() { main.show(m, nil) }
+  @objc func resume() { m.resumeClaude(); m.refresh(fresh: true) }
+  @objc func remind() { main.show(m, .reminders) }
   @objc func test() { m.post("Usage Widget test alert", "Alerts are working.") }
   func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler h: @escaping (UNNotificationPresentationOptions) -> Void) { h([.banner, .sound, .list]) }
 }
 
-if CommandLine.arguments.contains("--check") {
-  try? FileManager.default.createDirectory(at: quiet, withIntermediateDirectories: true)
-  do { print(try readClaude(cwd: quiet)) } catch { print("Claude:", error) }; do { print(try readCodex(cwd: quiet)) } catch { print("Codex:", error) }; exit(0) }
 #if UITEST
 if let i = CommandLine.arguments.firstIndex(of: "--selftest") { exit(selftest(CommandLine.arguments.dropFirst(i + 1).first) ? 0 : 1) }
 #endif

@@ -1,15 +1,25 @@
 import Foundation
 
+// MARK: Places
+
+private let environment = ProcessInfo.processInfo.environment
+let home = environment["HOME"] ?? NSHomeDirectory()
+/// A copy given its own folder is kept apart: it never alerts and never starts at login.
+let separate = environment["USAGE_WIDGET_HOME"] != nil
+/// Your limits, dates and settings.
+let folder = URL(fileURLWithPath: environment["USAGE_WIDGET_HOME"] ?? home + "/Library/Application Support/Usage Widget")
+let dataDir = folder.appendingPathComponent("data"), quiet = dataDir.appendingPathComponent("empty")
+
 // MARK: Readings
 
-struct Meter { var used: Double; var resets: Date?
+struct Meter: Codable { var used: Double; var resets: Date?
   /// Whole percent left. Never shows 0 until the limit is really reached.
   var left: Int { used >= 100 ? 0 : max(1, Int((100 - used).rounded(.down))) } }
 
 /// A separate weekly limit that Claude reports for one model.
-struct ModelLimit { var name: String; var meter: Meter; var key: String { name.lowercased() } }
-struct ClaudeReading { var at: Date; var week: Meter; var models: [ModelLimit] = []; var session: Meter?; var signInBy: Date? }
-struct CodexReading { var at: Date; var week: Meter; var short: Meter?; var resets: Int; var resetExpires: Date? }
+struct ModelLimit: Codable { var name: String; var meter: Meter; var key: String { name.lowercased() } }
+struct ClaudeReading: Codable { var at: Date; var week: Meter; var models: [ModelLimit] = []; var session: Meter?; var signInBy: Date? }
+struct CodexReading: Codable { var at: Date; var week: Meter; var short: Meter?; var resets: Int; var resetExpires: Date?; var credits: String? }
 enum ReadError: Error { case signIn, spent, other(String) }
 
 struct Output { var out = Data(); var err = Data(); var timedOut = false }
@@ -17,7 +27,6 @@ struct Output { var out = Data(); var err = Data(); var timedOut = false }
 /// Runs one program with no shell. Stops when `done` is satisfied, the program ends or time runs out.
 func run(_ path: String, _ args: [String], input: String? = nil, timeout: Double, cwd: URL, done: @escaping (Data) -> Bool = { _ in false }) throws -> Output {
   let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = args; p.currentDirectoryURL = cwd
-  let home = NSHomeDirectory()
   // A short, explicit environment: subscription sign-in only, never an API key.
   p.environment = ["HOME": home, "USER": NSUserName(), "LOGNAME": NSUserName(), "TMPDIR": NSTemporaryDirectory(), "LANG": "en_US.UTF-8", "TERM": "dumb",
                    "PATH": (toolDirs() + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).joined(separator: ":")]
@@ -95,14 +104,15 @@ func parseCodex(_ data: Data, now: Date) throws -> CodexReading {
     guard let week else { throw ReadError.other("Codex gave no weekly figure.") }
     let rc = r["rateLimitResetCredits"] as? [String: Any]
     let live = (rc?["credits"] as? [[String: Any]] ?? []).filter { $0["status"] as? String == "available" }.compactMap { $0["expiresAt"] as? Double }.filter { $0 > now.timeIntervalSince1970 }
-    return CodexReading(at: now, week: week, short: short, resets: rc?["availableCount"] as? Int ?? live.count, resetExpires: live.min().map { Date(timeIntervalSince1970: $0) })
+    return CodexReading(at: now, week: week, short: short, resets: rc?["availableCount"] as? Int ?? live.count, resetExpires: live.min().map { Date(timeIntervalSince1970: $0) },
+                        credits: (l["credits"] as? [String: Any])?["balance"].flatMap { $0 is NSNull ? nil : "\($0)" })
   }
   throw ReadError.other("Codex gave no answer.")
 }
 
 /// Where to look for the claude and codex programs. The installer adds the folders it found them in.
 func toolDirs() -> [String] { let extra = (try? String(contentsOf: dataDir.appendingPathComponent("tool-dirs.txt"), encoding: .utf8)) ?? ""
-  return extra.split(separator: "\n").map(String.init) + ["\(NSHomeDirectory())/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] }
+  return extra.split(separator: "\n").map(String.init) + ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] }
 func tool(_ name: String) -> String? { toolDirs().map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) } }
 
 /// The check names a model that does not exist: the report needs none, and a request that slipped through would fail unbilled.
