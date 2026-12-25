@@ -71,7 +71,7 @@ struct MainView: View { @ObservedObject var m: Model; @ObservedObject var s: Scr
     if !m.hasClaude && !m.hasCodex { Card { Line(t: "Nothing to read yet", s: "Install Claude Code or Codex and sign in. Then choose Check Now.") } }
     let st = m.status
     HStack(spacing: 12) { Image(systemName: st.ok ? "checkmark.circle.fill" : "hand.raised.fill").foregroundStyle(st.ok ? good : Color.warn).font(.system(size: 18)).accessibilityHidden(true); Line(t: st.title, s: st.text); Spacer()
-      if m.creditsWaiting { Button("Accept New Balance") { m.acceptCredits() } }
+      if m.creditsWaiting { Button("Accept New Balance") { m.acceptBalance() } }
       if m.claudeStopped { Button("Resume Claude Checks") { m.resumeClaude(); m.refresh(fresh: true) } }
       if let p = m.policy { Button { m.change { $0["hold"] = !p.hold } } label: { Label(p.hold ? "Allow New Work" : "Hold New Work", systemImage: p.hold ? "play.fill" : "hand.raised.fill") } } }
       .controlSize(.large).padding(14).background(st.ok ? Color(red: 0.17, green: 0.27, blue: 0.2) : Color.warn.opacity(0.17), in: RoundedRectangle(cornerRadius: 12))
@@ -223,9 +223,9 @@ extension Model {
   /// What an agent would be told now for one sprint or cap.
   func answers(_ task: String) -> [(String, Verdict)] { guard let raw = rawPolicy, var p = try? effective(raw, task: task, resets: Dictionary(uniqueKeysWithValues: providers.compactMap { x in reset(x).map { (x, $0) } }), now: now) else { return [] }
     let x = sprints(raw).first { $0.name == task }, named = Set(x?.covers ?? Array(((raw["task_caps"] as? [String: Any])?[task] as? [String: Any] ?? [:]).keys)), models = Dictionary((claudeNow?.models ?? []).map { ($0.key, $0.meter.used) }) { max($0, $1) }
-    return installed.filter(named.contains).compactMap { x in guard let w = weekNow(x) else { return nil }; p.keepToBudget(x, w, history[x] ?? [], now: now)
-      var v = verdict(title(x), week: w.used, session: x == "claude" ? claudeNow?.session?.used : codexNow?.short?.used, models: x == "claude" ? models : [:], words: x == "claude" ? p.freedModels : [], own: p.limits[x]!, whole: p.whole[x], payable: payable(x), p); if let r = paidRisk(x, extra: claudeNow?.extra, p), v.ok || r.sure { v.ok = false; v.why = r.why }; if x == "codex", v.ok, creditsWaiting { v.ok = false; v.why = "the Codex credit balance changed" }
-      if v.ok { v.why += ", and new work stops at \(show(p.limits[x]! - p.reserve))%" }; return (x, v) } }
+    return installed.filter(named.contains).compactMap { x in let g = guess(x, x == "claude" ? p.freedModels : [], task: task), now_ = weekNow(x); guard let w = now_ ?? g.map({ Meter(used: $0.week) }) else { return nil }; if now_ != nil { p.keepToBudget(x, w, history[x] ?? [], now: now) }
+      var v = g?.v ?? verdict(title(x), week: w.used, session: x == "claude" ? claudeNow?.session?.used : codexNow?.short?.used, models: x == "claude" ? models : [:], words: x == "claude" ? p.freedModels : [], own: p.limits[x]!, whole: p.whole[x], payable: payable(x), p); if let r = paidRisk(x, extra: claude?.extra(now), p), v.ok || r.sure { v.ok = false; v.why = r.why }; if x == "claude", claudeStopped { v.ok = false; v.why = "Claude checks are stopped, because one used some of your allowance" }; if x == "codex", v.ok, creditsWaiting { v.ok = false; v.why = "the Codex credit balance changed" }
+      if v.ok, g == nil { v.why += ", and new work stops at \(show(p.limits[x]! - p.reserve))%" }; return (x, v) } }
   /// The week shared out by day. `day` and `to` try a change without saving it.
   func budget(_ p: String, day: Int? = nil, to: Double? = nil) -> Budget? { guard let w = weekNow(p), let x = policy else { return nil }; var set = x.chosen(p, w.resets); if let day, let to { set[day] = to }; return makeBudget(history[p] ?? [], used: w.used, reset: w.resets, set: set, now: now) }
   func setShare(_ p: String, _ d: Int, _ v: Double) { guard let r = weekNow(p)?.resets, let was = policy?.chosen(p, r) else { return }; var l = was; l[d] = v
@@ -244,7 +244,7 @@ extension Model {
   var capList: [(String, [String: Double])] { ((rawPolicy?["task_caps"] as? [String: Any]) ?? [:]).map { ($0.key, (($0.value as? [String: Any]) ?? [:]).compactMapValues(num)) }.sorted { $0.0 < $1.0 } }
   var anyAgent: Bool { checks.contains { c in agents.contains { $0.name == c.agent } } }
   func payable(_ p: String) -> Bool { p == "claude" ? claudeNow?.extra == true : codexNow?.hasCredits == true }
-  var creditsWaiting: Bool { guard basePolicy?.paid != true, let x = codexNow else { return false }; do { return try creditsChanged(x.credits) ?? false } catch { return true } }
+  var creditsWaiting: Bool { guard basePolicy?.paid != true, codex != nil else { return false }; do { return try creditsChanged() ?? false } catch { return true } }
   /// Paid usage goes back to blocked by itself, so it can't be left on by mistake.
   func allowPaid(_ on: Bool) { change { $0["paid_usage_until_utc"] = on ? ISO8601DateFormatter().string(from: Date().addingTimeInterval(86400)) : nil } }
   func askPaid() { let a = NSAlert(); a.alertStyle = .warning; a.messageText = "Allow paid usage for 24 hours?"
@@ -256,23 +256,36 @@ extension Model {
       switch c.extra { case false?: return ("Paid extra usage is off.", false); case true?: return ("Paid extra usage is on. " + (allowed ? "You allowed it." : "Turn it off in Claude’s settings, under Usage."), !allowed); case nil: return ("Can’t tell whether paid extra usage is on.", !allowed) } }
     guard let x = codexNow, x.hasCredits, let n = x.credits.flatMap(Double.init) else { return nil }
     return ("You have \(Int(n).formatted()) credits. Codex spends them once your week is used up.", false) }
-  func acceptCredits() { _ = try? creditsChanged(codexNow?.credits, accept: true); objectWillChange.send() }
+  /// Accepts only the balance the window knows. If Codex has told another since, it reads that first.
+  func acceptBalance() { if let x = codexNow?.credits, x == creditsNow() { try? acceptCredits() } else { refresh(fresh: true) }; objectWillChange.send() }
+
+  /// What agents go by while a provider gives no new reading. Nil when it does.
+  func guess(_ p: String, _ words: Set<String> = [], task: String? = nil) -> Answer? { guard !busy, let raw = rawPolicy, let at = p == "claude" ? claude?.at : codex?.at, weekNow(p) == nil || (tried.map { $0.timeIntervalSince(at) > freshAge } ?? false) else { return nil }; let a: Answer?
+    if p == "claude" { a = claude.flatMap { c in try? judge(p, c.week, at: c.at, session: c.session, models: Dictionary(c.models.map { ($0.key, $0.meter) }) { x, _ in x }, words: words, payable: c.extra == true, known: c.extraAt, raw, task: task, now: now) } } else { a = codex.flatMap { try? judge(p, $0.week, at: $0.at, session: $0.short, payable: $0.hasCredits, known: creditsConfirmed(), raw, task: task, now: now) } }
+    return a?.estimated == true ? a : nil }
 
   /// The same answer an agent would get, in fewer words.
   var status: (ok: Bool, title: String, text: String) {
     guard let p = policy else { return (false, "New work is on hold", "Your limits can’t be read.") }
     if p.hold { return (false, "New work is on hold", "You turned this on. Agents that check are told to wait.") }
-    var held: [String] = [], why: [String] = [], but: [String] = [], open: [String] = []
-    func look(_ n: String, _ at: Verdict?) { if let v = at { if v.ok { open.append(n) } else { held.append(n); why.append("\(n) is at \(show(v.used ?? 0))% used. Its limit is \(show(v.limit ?? 100))%.") } } else { held.append(n); why.append("\(n) can’t be read right now.") } }
+    var held: [String] = [], why: [String] = [], but: [String] = [], open: [String] = [], old: [String] = []
+    func look(_ n: String, _ at: Verdict?) { let k = n.lowercased(), g = guess(k)
+      if let g, g.v.ok, k == "codex" || claude?.extra(now) == false, let read = k == "claude" ? claude?.at : codex?.at { open.append(n); old.append("There is no new \(n) reading since \(stamp(read, Calendar.current.isDate(read, inSameDayAs: now) ? "h:mm a" : "EEE h:mm a")), so agents go by an estimate: about \(show(g.week))% used.")
+        if k == "claude" { for x in claude?.models ?? [] { if let m = guess(k, [x.key]), !m.v.ok { but.append("\(x.name) is at about \(show(m.models[x.key] ?? 0))%, too close to its limit to go on.") } } }; return }
+      if let g, !g.v.ok { held.append(n); let age = now.timeIntervalSince((k == "claude" ? claude?.at : codex?.at) ?? now)
+        why.append(!g.v.finish ? "\(n) is at \(show(g.v.used ?? 0))% used. Its limit is \(show(g.v.limit ?? 100))%." : age > graceAge ? "There has been no new \(n) reading for \(ago(age))." : "There is no new \(n) reading, and by an estimate it is too close to its limit."); return }
+      if let v = at { if v.ok { open.append(n) } else { held.append(n); why.append("\(n) is at \(show(v.used ?? 0))% used. Its limit is \(show(v.limit ?? 100))%.") } } else { held.append(n); why.append("\(n) can’t be read right now.") } }
     if hasClaude { let c = claudeNow; look("Claude", c.map { verdict("Claude", week: $0.week.used, session: $0.session?.used, own: p.limits["claude"]!, whole: p.whole["claude"], payable: payable("claude"), p) })
-      if let c, let x = paidRisk("claude", extra: c.extra, p), x.sure || open.contains("Claude") { open.removeAll { $0 == "Claude" }; if !held.contains("Claude") { held.append("Claude") }; why.append(x.sure ? "Claude’s paid extra usage is on, and you haven’t allowed it." : "Can’t confirm that Claude’s paid extra usage is off.") }
-      if open.contains("Claude"), let c { for x in c.models { let v = verdict("Claude", week: c.week.used, session: nil, models: [x.key: x.meter.used], words: [x.key], own: p.limits["claude"]!, whole: p.whole["claude"], p); if !v.ok { but.append("\(x.name) is at \(show(x.meter.used))%, and its limit is \(show(v.limit ?? 100))%.") } } } }
+      if let c, let x = paidRisk("claude", extra: c.extra(now), p), x.sure || open.contains("Claude") { open.removeAll { $0 == "Claude" }; if !held.contains("Claude") { held.append("Claude") }; why.append(x.sure ? "Claude’s paid extra usage is on, and you haven’t allowed it." : "Can’t confirm that Claude’s paid extra usage is off.") }
+      if claudeStopped { open.removeAll { $0 == "Claude" }; old = []; but = []; if !held.contains("Claude") { held.append("Claude") }; why.append("A Claude check used some of your allowance, so Claude checks are stopped.") }
+      if open.contains("Claude"), old.isEmpty, let c { for x in c.models { let v = verdict("Claude", week: c.week.used, session: nil, models: [x.key: x.meter.used], words: [x.key], own: p.limits["claude"]!, whole: p.whole["claude"], p); if !v.ok { but.append("\(x.name) is at \(show(x.meter.used))%, and its limit is \(show(v.limit ?? 100))%.") } } } }
     if hasCodex { look("Codex", codexNow.map { verdict("Codex", week: $0.week.used, session: $0.short?.used, own: p.limits["codex"]!, payable: payable("codex"), p) })
-      if creditsWaiting, let i = open.firstIndex(of: "Codex") { open.remove(at: i); held.append("Codex"); why.append("The Codex credit balance changed.") } }
+      if creditsWaiting, let i = open.firstIndex(of: "Codex") { open.remove(at: i); old.removeAll { $0.contains("Codex") }; held.append("Codex"); why.append("The Codex credit balance changed.") } }
     if held.isEmpty && open.isEmpty { return (false, "Nothing to check yet", "Install Claude Code or Codex and sign in.") }
     if busy && claude == nil && codex == nil { return (false, "Checking…", "Reading your usage.") }
-    if !held.isEmpty { return (false, open.isEmpty ? "New work is on hold" : "\(held[0]) work is on hold", (why + open.map { "\($0) can start new work." }).joined(separator: " ")) }
-    if !but.isEmpty { return (true, "Agents can start new work, except with one model", but.joined(separator: " ")) }
+    if !held.isEmpty { return (false, open.isEmpty ? "New work is on hold" : "\(held[0]) work is on hold", (why + open.map { "\($0) can start new work." } + old).joined(separator: " ")) }
+    if !but.isEmpty { return (true, "Agents can start new work, except with one model", (but + old).joined(separator: " ")) }
+    if !old.isEmpty { return (true, "Agents can start new work", old.joined(separator: " ")) }
     return (true, "Agents can start new work", p.enabled ? "\(open.joined(separator: " and ")) \(open.count == 1 ? "is" : "are") under today’s limit." : "Your own limits are off.") }
 
   // MARK: Settings

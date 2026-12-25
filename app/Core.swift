@@ -19,8 +19,11 @@ struct Meter: Codable { var used: Double; var resets: Date?
 /// A separate weekly limit that Claude reports for one model.
 struct ModelLimit: Codable { var name: String; var meter: Meter; var key: String { name.lowercased() } }
 struct ClaudeReading: Codable { var at: Date; var week: Meter; var models: [ModelLimit] = []; var session: Meter?; var signInBy: Date?
-  /// Whether Claude's extra usage, which costs money, is on. Nil when that can't be told.
-  var extra: Bool? = nil }
+  /// Whether Claude's extra usage, which costs money, is on. Nil when that can't be told. `extraAt` is when it was last told.
+  var extra: Bool? = nil, extraAt: Date? = nil
+  /// When Claude Code was asked. `at` is how old its figures are: it repeats its last ones, without saying so, when it can't get new ones.
+  var asked: Date? = nil, otherAccount: Bool? = nil, account: String? = nil, undated: Bool? = nil
+  var askedAt: Date { asked ?? at } }
 struct CodexReading: Codable { var at: Date; var week: Meter; var short: Meter?; var resets: Int; var resetExpires: Date?; var credits: String?
   /// Codex spends these by itself once the allowance is used up.
   var hasCredits: Bool { (credits.flatMap(Double.init) ?? 0) > 0 } }
@@ -97,15 +100,22 @@ func parseClaude(json: Data, stderr: String, now: Date) throws -> ClaudeReading 
   return ClaudeReading(at: now, week: week, models: models, session: meter("Current session"), signInBy: by)
 }
 
-/// Claude Code keeps its latest usage report in its settings file, and the report says whether extra usage is on. Only that part is used.
-/// Nil when the file doesn't say, is about another account or is too old to trust.
-func extraUsage(_ file: Data, now: Date) -> Bool? {
-  guard let j = (try? JSONSerialization.jsonObject(with: file)) as? [String: Any], let c = j["cachedUsageUtilization"] as? [String: Any], let at = num(c["fetchedAtMs"]),
-        let who = c["accountUuid"] as? String, who == (j["oauthAccount"] as? [String: Any])?["accountUuid"] as? String,
-        (-60..<extraUsageAge).contains(now.timeIntervalSince1970 - at / 1000) else { return nil }
-  return flag(((c["utilization"] as? [String: Any])?["extra_usage"] as? [String: Any])?["is_enabled"]) }
-let extraUsageAge = 300.0
+/// Claude Code keeps its latest usage report in its settings file. That says how old the figures are and whether extra usage is on. Only those parts are used.
+/// Nil when there is no such report. `mine` is false when it is about another account.
+func usageReport(_ file: Data) -> (at: Date, extra: Bool?, mine: Bool, account: String)? {
+  guard let j = (try? JSONSerialization.jsonObject(with: file)) as? [String: Any], let c = j["cachedUsageUtilization"] as? [String: Any], let at = num(c["fetchedAtMs"]), (1e12..<Date().timeIntervalSince1970 * 1000 + 60000).contains(at),
+        let who = c["accountUuid"] as? String, let me = (j["oauthAccount"] as? [String: Any])?["accountUuid"] as? String else { return nil }
+  return (Date(timeIntervalSince1970: at / 1000), flag(((c["utilization"] as? [String: Any])?["extra_usage"] as? [String: Any])?["is_enabled"]), who == me, me) }
+func usageReport() -> (at: Date, extra: Bool?, mine: Bool, account: String)? { (try? Data(contentsOf: URL(fileURLWithPath: home + "/.claude.json"))).flatMap(usageReport) }
+/// Which Claude account is signed in now.
+func claudeAccount() -> String? { (try? Data(contentsOf: URL(fileURLWithPath: home + "/.claude.json"))).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }.flatMap { ($0["oauthAccount"] as? [String: Any])?["accountUuid"] as? String } }
+/// A reading this old or newer counts as new.
+let freshAge = 300.0
 
+/// What Codex's last answer said about credits and the short session, kept even when it left out the week.
+var codexSeen: (at: Date, credits: String?, short: Meter?)?
+private func creditsIn(_ l: [String: Any]) -> String? {
+  (l["credits"] as? [String: Any]).flatMap { c in c["balance"].flatMap { $0 is NSNull ? nil : "\($0)" } ?? (flag(c["hasCredits"]) == true ? "unknown" : flag(c["hasCredits"]) == false ? "0" : nil) } }
 func parseCodex(_ data: Data, now: Date) throws -> CodexReading {
   for line in data.split(separator: 10) {
     guard let m = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any], m["id"] as? Int == 2 else { continue }
@@ -114,11 +124,12 @@ func parseCodex(_ data: Data, now: Date) throws -> CodexReading {
     for k in ["primary", "secondary"] { guard let w = l[k] as? [String: Any], let u = w["usedPercent"] as? Double else { continue }
       let x = Meter(used: u, resets: (w["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) })
       if w["windowDurationMins"] as? Int == 10080 { week = x } else { short = x } }
+    codexSeen = (now, creditsIn(l), short)
     guard let week else { throw ReadError.other("Codex gave no weekly figure.") }
     let rc = r["rateLimitResetCredits"] as? [String: Any]
     let live = (rc?["credits"] as? [[String: Any]] ?? []).filter { $0["status"] as? String == "available" }.compactMap { $0["expiresAt"] as? Double }.filter { $0 > now.timeIntervalSince1970 }
     return CodexReading(at: now, week: week, short: short, resets: rc?["availableCount"] as? Int ?? live.count, resetExpires: live.min().map { Date(timeIntervalSince1970: $0) },
-                        credits: (l["credits"] as? [String: Any]).flatMap { c in c["balance"].flatMap { $0 is NSNull ? nil : "\($0)" } ?? (flag(c["hasCredits"]) == true ? "unknown" : flag(c["hasCredits"]) == false ? "0" : nil) })
+                        credits: creditsIn(l))
   }
   throw ReadError.other("Codex gave no answer.")
 }
@@ -132,9 +143,11 @@ func tool(_ name: String) -> String? { toolDirs().map { "\($0)/\(name)" }.first 
 func readClaude(cwd: URL) throws -> ClaudeReading {
   guard let t = tool("claude") else { throw ReadError.other("Claude Code was not found on this Mac.") }
   let r = try run(t, ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--model", "usage-check-only"], timeout: 60, cwd: cwd)
-  if r.timedOut { throw ReadError.other("Claude Code took too long to answer.") }
-  var c = try parseClaude(json: r.out, stderr: String(decoding: r.err, as: UTF8.self), now: Date())
-  c.extra = (try? Data(contentsOf: URL(fileURLWithPath: home + "/.claude.json"))).flatMap { extraUsage($0, now: Date()) }; return c
+  if r.timedOut { do { _ = try parseClaude(json: r.out, stderr: "", now: Date()) } catch ReadError.spent { throw ReadError.spent } catch {}; throw ReadError.other("Claude Code took too long to answer.") }
+  let saved = usageReport(), at = saved.flatMap { $0.mine ? min($0.at, Date()) : nil }   // the figures are as old as the saved report
+  var c = try parseClaude(json: r.out, stderr: String(decoding: r.err, as: UTF8.self), now: at ?? Date())
+  c.asked = Date(); c.otherAccount = saved.map { !$0.mine }; c.account = claudeAccount(); c.undated = at == nil; if at != nil, let x = saved?.extra { c.extra = x; c.extraAt = at }
+  return c
 }
 func readCodex(cwd: URL) throws -> CodexReading {
   guard let t = tool("codex") else { throw ReadError.other("Codex was not found on this Mac.") }

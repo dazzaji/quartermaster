@@ -15,11 +15,11 @@ for r, (n, h, m) in zip(rows, ((3, 23, 59), (12, 16, 0), (17, 23, 59), (75, 23, 
 json.dump(rows, open(sys.argv[2], "w"))
 P
   HOME="$H" QUARTERMASTER_HOME="$H" SHOTS="$H/shots" perl -e 'alarm shift; exec @ARGV' "$S" "$T/widget" "$@" > "$T/$N.txt" 2>&1; echo "exit $?" >> "$T/$N.txt"; }
-(QUARTERMASTER_BIN="$T/widget" python3 test_usage_check.py > "$T/checker.txt" 2>&1; echo "exit $?" >> "$T/checker.txt") &
+for K in 0 1 2; do (PART="$K/3" QUARTERMASTER_BIN="$T/widget" python3 test_usage_check.py > "$T/checker$K.txt" 2>&1; echo "exit $?" >> "$T/checker$K.txt") & done   # a third of the tests each
 for P in read alerts asleep budget; do one "$P" 90 --selftest "$P" & done
 for P in clicks states reminders window; do one "$P" 90 "$P" --background & done
 wait "$INSTALL"; echo "exit $?" >> "$T/install.txt"; wait
-for N in install checker read alerts asleep budget clicks states reminders window; do
+for N in install checker0 checker1 checker2 read alerts asleep budget clicks states reminders window; do
   if [ "$(tail -1 "$T/$N.txt")" = "exit 0" ]; then echo "passed  $N"; grep "^SKIPPED" "$T/$N.txt"; else echo "FAILED  $N"; BAD=1; grep -vE "^ok" "$T/$N.txt" | tail -25; fi
 done
 exit $BAD

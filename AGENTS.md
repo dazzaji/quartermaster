@@ -64,4 +64,4 @@ If you are given work and aren't sure whether it belongs to a sprint, run `--spr
 - Run `tests/run.sh` before you commit. It opens separate copies for about a minute, with made-up numbers, no alerts and their own folders. It needs a Mac with a screen. The app draws its own test pictures. Never use screen recording.
 - Keep working notes, test feedback and plans in `private/`, which Git ignores. Never commit them.
 - Checks must stay free. The Claude check names a model that doesn't exist and stops itself if a cost is ever reported. Never read a saved login.
-- Anything missing, unreadable or unclear must answer `hold`.
+- Limits that are missing, unreadable or unclear must answer `hold`, and so must any definite sign of paid usage. A usage reading that can't be had must not: the check goes on from an estimate, and says that it is one.

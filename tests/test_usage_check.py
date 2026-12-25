@@ -104,13 +104,23 @@ class Checks(Case):
         self.check("claude", "--model", "opus")
         self.assertIn("--model usage-check-only", (self.d / "claude-args").read_text())
 
-    def test_vague_model_names_hold(self):
-        self.claude(week=20, fable=100)
-        for name, expected in (("best", "hold"), ("default", "hold"), ("", "hold"), ("claude-fable-5-2", "hold"), ("Fable", "hold"), ("claude-opus-5-6", "ok"),
-                               ("opus[1m]", "ok"), ("us.anthropic.claude-sonnet-5-6", "ok"), ("claude-newname-9", "ok")):
-            self.assertEqual(self.run_it("--check", "claude", "--model", name or " ")[0], 0 if expected == "ok" else 3, name)
-        self.claude(); self.policy(model_limits={"sonnet": 10})
-        self.assertEqual(self.check("claude", "--model", "opusplan")[0], "hold")
+    def test_version_numbers_never_matter(self):
+        opus = ("claude-opus-4-6", "claude-opus-5-5", "claude-opus-5-6", "Opus 4.6", "opus", "opus[1m]", "claude-opus-9-9", "claude-sonnet-4-5", "claude-3-5-sonnet-20241022", "us.anthropic.claude-haiku-5-5", "claude-newname-9", "claude-6-1")
+        fable = ("claude-fable-5-2", "claude-fable-4", "Fable", "fable 9.1")
+        for week, fable_used, a, b in ((20, 100, "ok", "hold"), (79, 8, "hold", "ok"), (20, 8, "ok", "ok")):
+            self.claude(week=week, fable=fable_used); self.policy(model_limits={"fable": 90})
+            for names, expected in ((opus, a), (fable, b if week < 78 else "hold")):
+                for name in names: self.assertEqual(self.check("claude", "--model", name)[0], expected, (name, week, fable_used))
+
+        self.claude(week=20, fable=85); self.assertEqual(self.check("claude", "--model", "claude-fable-9")[0], "ok"); self.assertEqual(self.answer["reading"]["models"]["fable"], 85)
+        self.policy(); self.assertEqual(self.check("claude", "--model", "claude-fable-9")[0], "hold")
+
+    def test_a_vague_name_gets_every_models_limit(self):
+        for name in ("best", "default", "claude", "inherit", " "):
+            self.claude(week=20, fable=8); self.policy(); self.assertEqual(self.check("claude", "--model", name)[0], "ok", name)
+            self.claude(week=20, fable=79); v, why = self.check("claude", "--model", name); self.assertEqual(v, "hold"); self.assertIn("doesn't say which Claude model", why)
+            self.claude(week=20); self.policy(model_limits={"sonnet": 10}); self.assertEqual(self.check("claude", "--model", name)[0], "hold", name)
+        self.assertEqual(self.check("claude", "--model", "opusplan")[0], "hold"); self.assertEqual(self.check("claude", "--model", "claude-opus-4-6")[0], "ok")
 
     def test_missing_program_holds(self):
         (self.d / "bin/codex").unlink()
@@ -118,15 +128,178 @@ class Checks(Case):
         for p in ("claude", "codex"):
             if not any(Path(x, p).exists() for x in ("/opt/homebrew/bin", "/usr/local/bin")): self.assertIn("not found", self.check(p, "--model", "opus")[1])
 
-    def test_failed_reading_never_falls_back_to_an_old_one(self):
-        self.assertEqual(self.check("claude", "--model", "opus")[0], "ok")
-        (self.d / "claude-answer").write_text("")
-        self.assertEqual(self.check("claude", "--model", "opus")[0], "hold")
+    def age(self, provider, hours):
+        """Makes the saved reading and its history older."""
+        f = self.data / f"reading-{provider}.json"; r = json.loads(f.read_text())
+        for k in ("at", "asked", "extraAt"):
+            if k in r: r[k] -= hours * 3600
+        f.write_text(json.dumps(r)); [x.unlink() for x in self.data.glob(f"history-{provider}*.json")]
+        if provider == "claude" and hours: self.extra(json.loads((self.d / ".claude.json").read_text())["cachedUsageUtilization"]["utilization"]["extra_usage"]["is_enabled"], age=hours * 3600)
+
+    def credits_age(self, hours):
+        f = self.data / "codex-credits.json"; k = json.loads(f.read_text()); k["at"] = str(time.time() - hours * 3600); f.write_text(json.dumps(k))
+
+    def test_a_check_waiting_behind_one_that_cost_something(self):
+        self.claude(week=20); self.check("claude", "--model", "opus"); a = json.loads((self.d / "claude-answer").read_text()); a["total_cost_usd"] = 0.05; (self.d / "claude-answer").write_text(json.dumps(a)); f = self.d / "bin/claude"; f.write_text(f.read_text().replace("#!/bin/sh\n", "#!/bin/sh\nsleep 2\n", 1))
+        with concurrent.futures.ThreadPoolExecutor() as e:
+            x = e.submit(self.run_it, "--check", "claude", "--model", "opus", "--fresh"); time.sleep(0.7); y = e.submit(self.run_it, "--check", "claude", "--model", "opus"); self.assertEqual((x.result()[0], y.result()[0]), (3, 3))
+
+    def test_switching_paid_usage_within_a_minute(self):
+        ask = lambda *a: self.run_it("--check", "claude", "--model", "opus", *a)[0]; self.claude(week=20); self.assertEqual(ask(), 0)
+        for on in (True, False, True): self.extra(on); self.assertEqual(ask(), 3 if on else 0); (self.d / ".claude.json").unlink(); (self.d / "claude-answer").write_text(""); self.assertEqual(ask("--fresh"), 3 if on else 0)
+
+    def test_another_account_starts_afresh(self):
+        ask = lambda: self.run_it("--check", "claude", "--model", "opus", "--fresh")[0]; f = self.d / ".claude.json"
+        for first, then in ((91, 20), (20, 91)):
+            (self.data / "reading-claude.json").unlink(missing_ok=True); self.claude(week=first); self.assertEqual(ask(), 3 if first == 91 else 0); self.claude(week=then); j = json.loads(f.read_text()); j["oauthAccount"]["accountUuid"] = j["cachedUsageUtilization"]["accountUuid"] = "second"; j["cachedUsageUtilization"]["fetchedAtMs"] -= 90000; f.write_text(json.dumps(j)); self.assertEqual(ask(), 3 if then == 91 else 0)
+
+    def test_files_from_the_first_builds(self):
+        # Those kept no date for the report, and only the accepted balance.
+        self.claude(week=40); self.check("claude", "--model", "opus"); f = self.data / "reading-claude.json"; r = json.loads(f.read_text())
+        for k in ("asked", "extra", "extraAt", "account", "otherAccount"): r.pop(k, None)
+        f.write_text(json.dumps(r)); self.extra(age=3600); (self.d / "claude-answer").write_text(""); self.assertEqual(self.check("claude", "--model", "opus")[0], "ok"); self.assertGreater(self.answer["seconds_old"], 3500)
+        for last, expected in (("100", "ok"), ("90", "hold")):
+            self.codex(week=30, credits=last); self.check("codex"); f = self.data / "codex-credits.json"; f.write_text('{"accepted":"100"}'); os.utime(f, (time.time() - 86400,) * 2); self.codex(week=30, credits=None)
+            for _ in range(2): self.assertEqual(self.check("codex")[0], expected, last)
+
+    def test_a_first_build_that_saw_credits_appear(self):
+        self.codex(credits="0.00"); self.check("codex"); f = self.data / "reading-codex.json"; r = json.loads(f.read_text()); r["credits"] = "unknown"; f.write_text(json.dumps(r)); (self.data / "codex-credits.json").write_text('{"accepted":"0.00"}')
+        self.codex(credits=None); self.assertEqual(self.check("codex")[0], "hold"); self.assertEqual(self.check("codex")[0], "hold")
+
+    def test_a_change_counts_even_if_it_can_not_be_written_down(self):
+        self.codex(week=30, credits="100"); self.check("codex"); self.codex(week=34, credits="90"); self.data.chmod(0o500); self.addCleanup(self.data.chmod, 0o700); v = self.check("codex")[0]; self.data.chmod(0o700); self.assertEqual(v, "hold"); self.assertIs(self.answer["credits_changed"], True)
+
+    def test_a_new_account_without_a_report(self):
+        self.claude(week=20); self.check("claude", "--model", "opus"); f = self.d / ".claude.json"; self.claude(week=26); f.write_text(json.dumps({"oauthAccount": {"accountUuid": "second"}})); self.assertEqual(self.run_it("--check", "claude", "--model", "opus", "--fresh")[0], 3); self.assertNotIn("extra_usage", json.loads(self.run_it("--check", "claude", "--model", "opus", "--fresh")[1])["reading"])
+
+    def test_figures_with_a_date_replace_figures_without(self):
+        f = self.d / ".claude.json"; self.claude(week=91); f.unlink(); self.check("claude", "--model", "opus"); self.claude(week=20); self.extra(age=90); self.assertEqual(self.run_it("--check", "claude", "--model", "opus", "--fresh")[0], 0); self.assertNotIn("91", (self.data / "history-claude.json").read_text())
+
+    def test_zero_is_zero_however_it_is_written(self):
+        self.codex(credits="0.00"); self.assertEqual(self.check("codex")[0], "ok"); self.codex(credits={"hasCredits": False, "unlimited": False, "balance": None})
+        for _ in range(2): self.assertEqual(self.check("codex")[0], "ok"); self.assertIs(self.answer["credits_changed"], False)
+        self.codex(credits="0.01"); self.assertEqual(self.check("codex")[0], "hold")
+
+    def test_a_plain_reading_notices_credits_too(self):
+        self.codex(credits="100"); self.check("codex"); self.codex(credits="90"); self.run_it("--fresh"); self.codex(credits=None); self.assertEqual(self.check("codex")[0], "hold"); self.assertEqual(self.run_it("--accept-credits")[0], 3); self.assertEqual(self.check("codex")[0], "hold")
+        self.codex(credits="90"); self.assertEqual(self.run_it("--accept-credits")[0], 0); self.codex(credits=None); self.assertEqual(self.check("codex")[0], "ok")
+
+    def test_runway_ends_with_the_sprint(self):
+        self.codex(week=70); self.policy(codex=60, exceptions={"x": {"limits": {"codex": 90}, "approval": "test", "starts_utc": (NOW - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "expires_utc": (datetime.now(timezone.utc) + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")}})
+        self.assertEqual(self.check("codex", "--task", "x")[0], "ok"); self.assertLess((datetime.fromisoformat(self.answer["keep_going_until"].replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds(), 121)
+
+    def test_each_limit_has_its_own_pace(self):
+        for fable_was, fable, expected in ((72, 72, "ok"), (69, 75, "hold")):
+            self.claude(week=41, fable=fable); self.check("claude", "--model", "fable"); self.age("claude", 1); r = json.loads((self.data / "reading-claude.json").read_text())
+            for n, was, now in (("claude", 25, 41), ("claude-fable", fable_was, fable)): (self.data / f"history-{n}.json").write_text(json.dumps([{"at": r["at"] - 3 * 3600, "used": was}, {"at": r["at"], "used": now}]))
+            (self.d / "claude-answer").write_text(""); self.assertEqual(self.check("claude", "--model", "fable")[0], expected); self.assertAlmostEqual(self.answer["estimate"]["models"]["fable"], fable + max(2, (fable - fable_was) / 2), delta=0.2)
+
+    def test_a_glitch_does_not_stop_work(self):
+        ask = lambda *a: self.check("claude", "--model", "opus", *a); breaks = ("", "not json", json.dumps({"result": "Not logged in"}), json.dumps({"result": "Something else"}))
+        for broken in breaks:
+            self.claude(week=40); ask(); self.age("claude", 1); (self.d / "claude-answer").write_text(broken)
+            v, why = ask(); self.assertEqual(v, "ok", broken); self.assertIn("is about 42%", why); self.assertIn("40% was confirmed 60 minutes ago", why)
+            a = self.answer; self.assertEqual((a["estimated"], a["estimate"]["weekly"], a["reading"]["weekly"], a["reading"]["extra_usage"]), (True, 42, 40, False)); self.assertGreater(a["seconds_old"], 3500); self.assertTrue(a["no_new_reading_because"])
+        self.claude(week=40); self.assertEqual(ask()[0], "ok"); self.assertNotIn("estimated", self.answer); self.assertLess(self.answer["seconds_old"], 5)
+        self.codex(week=30); self.check("codex"); self.age("codex", 1); (self.d / "codex-answer").write_text('{"id":2,"error":{"message":"no"}}\n')
+        self.assertEqual(self.check("codex")[0], "ok"); self.assertEqual((self.answer["estimate"]["weekly"], self.answer["credits_changed"]), (32, False))
+
+    def test_old_figures_that_claude_code_repeats(self):
+        ask = lambda *a: self.check("claude", "--model", "opus", *a)
+        self.claude(week=40); self.extra(age=1800); v, why = ask(); self.assertEqual(v, "ok"); self.assertTrue(self.answer["estimated"]); self.assertIn("is about 41%", why); self.assertIn(self.answer["seconds_old"], range(1795, 1806))
+        n = self.runs(); self.run_it("--check", "claude", "--model", "opus"); self.assertEqual(self.runs(), n)   # still asked only once a minute
+        self.claude(week=77); self.extra(age=1800); self.assertEqual(ask()[0], "hold"); self.assertNotIn("used up", self.answer["why"]); self.assertIn("estimate", self.answer["why"]); self.assertIs(self.answer["may_finish_current_work"], True)
+
+    def test_an_estimate_runs_out(self):
+        ask = lambda *a: self.check("claude", "--model", *a)
+        def last(week, hours, fable=8): self.claude(week=week, fable=fable); ask("opus"); self.age("claude", hours); (self.d / "claude-answer").write_text("")
+        last(40, 11.9); self.assertEqual(ask("opus")[0], "ok"); last(40, 12.1); v, why = ask("opus"); self.assertEqual(v, "hold"); self.assertIn("no new Claude reading for 12 hours", why)
+        last(70, 3); self.assertEqual(ask("opus")[0], "ok"); last(70, 5); self.assertEqual(ask("opus")[0], "hold")   # 2% an hour, and new work stops at 78%
+        last(20, 3, fable=75); self.assertEqual(ask("fable")[0], "hold"); self.assertEqual(ask("opus")[0], "ok")
+        last(80, 1); self.assertNotIn("estimate", ask("opus")[1]); self.assertEqual(ask("opus")[0], "hold")   # over the limit already when it was read
+        self.claude(week=40); self.past("claude", (3, 10)); self.claude(week=40); ask("opus"); r = self.answer; self.assertLess((datetime.fromisoformat(r["keep_going_until"].replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds(), 2.7 * 3600); self.assertGreater((datetime.fromisoformat(r["keep_going_until"].replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds(), 2.3 * 3600)   # 30% in three hours: 15% an hour
+
+    def test_an_ok_says_how_long_it_lasts(self):
+        left = lambda: (datetime.fromisoformat(self.answer["keep_going_until"].replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds() / 3600
+        self.claude(week=40); self.check("claude", "--model", "opus"); self.assertAlmostEqual(left(), 11.9, delta=0.2)
+        self.past("claude"); self.claude(week=74); self.check("claude", "--model", "opus"); self.assertAlmostEqual(left(), 1.9, delta=0.2)
+        self.claude(week=78); self.check("claude", "--model", "opus"); self.assertNotIn("keep_going_until", self.answer)
+
+    def test_a_week_that_ended_counts_again_from_zero(self):
+        self.codex(week=57, day=7.4); self.check("codex"); self.age("codex", 5); f = self.data / "reading-codex.json"; r = json.loads(f.read_text()); r["week"]["resets"] = time.time() - 978307200 - 3600; f.write_text(json.dumps(r))
+        (self.d / "codex-answer").write_text(""); self.assertEqual(self.check("codex")[0], "ok"); self.assertEqual(self.answer["estimate"]["weekly"], 2)
+
+    def test_signs_of_paid_usage_survive_a_failed_reading(self):
+        ask = lambda: self.check("claude", "--model", "opus")
+        self.claude(week=40); ask(); (self.d / "claude-answer").write_text(""); self.assertEqual(ask()[0], "ok")
+        self.extra(True); self.assertIn("paid extra usage is on", ask()[1]); self.extra(account="b"); self.assertIn("can't confirm", ask()[1]); self.extra()
+        (self.data / "claude-stopped").touch(); (self.data / "reading-claude.lock").unlink(); self.data.chmod(0o500); self.addCleanup(self.data.chmod, 0o700); self.assertEqual(ask()[0], "hold"); self.data.chmod(0o700)
+        self.codex(credits="100"); self.check("codex"); f = self.d / "codex-answer"; a = json.loads(f.read_text()); a["result"]["rateLimits"].update(primary=None, credits={"hasCredits": True, "balance": "90"}); f.write_text(json.dumps(a) + "\n")
+        self.assertIn("credit balance changed", self.check("codex")[1]); self.assertIs(self.answer["credits_changed"], True)
+
+        # It stays noticed when the next answers say nothing.
+        f.write_text(""); self.assertEqual(self.check("codex")[0], "hold"); self.codex(credits=None); self.assertEqual(self.check("codex")[0], "hold"); self.codex(credits="100"); self.assertEqual(self.check("codex")[0], "ok")
+
+    def test_paid_usage_seen_once_is_not_forgotten(self):
+        ask = lambda *a: self.run_it("--check", "claude", "--model", "opus", *a)[0]
+        self.claude(week=40); self.check("claude", "--model", "opus"); (self.d / "claude-answer").write_text(""); self.extra(True); self.assertEqual(ask("--fresh"), 3); self.assertEqual(ask(), 3)
+        (self.d / ".claude.json").unlink(); self.assertEqual(ask("--fresh"), 3); self.claude(week=40); (self.d / ".claude.json").unlink(); self.assertEqual(ask("--fresh"), 3); self.extra(); self.assertEqual(ask("--fresh"), 0)
+
+    def test_a_check_that_cost_something_stops_the_next_one_too(self):
+        self.claude(week=20); self.check("claude", "--model", "opus"); a = json.loads((self.d / "claude-answer").read_text()); a["total_cost_usd"] = 0.05; (self.d / "claude-answer").write_text(json.dumps(a))
+        for x in ("--fresh", "--check"): self.assertEqual(self.run_it("--check", "claude", "--model", "opus", *([x] if x == "--fresh" else []))[0], 3)
+
+    def test_the_same_figures_with_no_date_are_not_new(self):
+        self.claude(week=77); self.check("claude", "--model", "opus"); self.age("claude", 1); (self.d / ".claude.json").unlink(); self.assertEqual(self.check("claude", "--model", "opus")[0], "hold"); self.assertGreater(self.answer["seconds_old"], 3500)
+
+    def test_runway_ends_with_the_permission_for_paid_usage(self):
+        until = lambda: (datetime.fromisoformat(self.answer["keep_going_until"].replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds()
+        self.claude(week=20); self.policy(paid_usage_until_utc=(datetime.now(timezone.utc) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")); self.assertEqual(self.check("claude", "--model", "opus")[0], "ok"); self.assertLess(until(), 1801)
+        # A missing balance counts for what is left of its twelve hours, and old readings don't renew it.
+        self.policy(); self.codex(week=20, credits="5"); self.check("codex"); f = self.data / "codex-credits.json"; self.credits_age(11); self.age("codex", 11); (self.d / "codex-answer").write_text(""); self.assertEqual(self.check("codex")[0], "ok"); self.assertGreater(time.time() - float(json.loads(f.read_text())["at"]), 11 * 3600 - 60)
+        self.codex(week=20, credits=None); self.assertEqual(self.check("codex")[0], "ok"); self.assertLess(until(), 3700)
+
+    def test_credits_that_appear_are_a_change(self):
+        self.codex(credits="0.00"); self.assertEqual(self.check("codex")[0], "ok"); self.codex(credits={"hasCredits": True, "unlimited": False, "balance": None}); self.assertEqual(self.check("codex")[0], "hold"); self.codex(credits=None); self.assertEqual(self.check("codex")[0], "hold"); (self.data / "codex-credits.json").unlink()
+        self.codex(credits="0"); self.assertEqual(self.check("codex")[0], "ok"); self.codex(credits={"hasCredits": True, "unlimited": False, "balance": None}); self.assertEqual(self.check("codex")[0], "hold")
+
+    def test_confirmations_do_not_renew_themselves(self):
+        ask = lambda: self.check("claude", "--model", "opus")[0]
+        self.claude(week=20); ask(); self.age("claude", 11.99); self.claude(week=20); self.extra(age=11.99 * 3600); self.assertEqual(ask(), "ok"); self.age("claude", 0.11); self.extra(age=12.1 * 3600); self.assertEqual(ask(), "hold")
+        # Usage can be read, and paid usage was last seen off thirteen hours ago.
+        self.claude(week=20); ask(); f = self.data / "reading-claude.json"; r = json.loads(f.read_text()); r["extraAt"] -= 13 * 3600; f.write_text(json.dumps(r)); (self.d / ".claude.json").unlink(); (self.d / "claude-answer").write_text(""); self.assertEqual(ask(), "hold")
+
+    def test_a_limit_that_has_reset_does_not_stop_work(self):
+        self.codex(week=30, short=100); self.check("codex"); self.assertEqual(self.check("codex")[0], "hold"); self.age("codex", 1); f = self.data / "reading-codex.json"; r = json.loads(f.read_text()); r["short"]["resets"] = time.time() - 978307200 - 1800; f.write_text(json.dumps(r))
+        (self.d / "codex-answer").write_text(""); self.assertEqual(self.check("codex")[0], "ok"); r["short"]["resets"] += 7200; f.write_text(json.dumps(r)); self.assertEqual(self.check("codex")[0], "hold")
+
+    def test_a_repeated_report_from_last_week(self):
+        text = f"Current week (all models): 76% used · resets {(NOW - timedelta(hours=1)).strftime('%b %-d at %-I%p').replace('AM', 'am').replace('PM', 'pm')} (UTC)"   # the hour before last hour began
+        (self.d / "claude-answer").write_text(json.dumps({"result": text, "num_turns": 0, "total_cost_usd": 0})); self.extra(age=3 * 3600)
+        self.assertEqual(self.check("claude", "--model", "opus")[0], "ok"); self.assertLess(self.answer["estimate"]["weekly"], 5)
+
+    def test_an_estimate_is_shared_between_the_days(self):
+        # Day 3 began an hour ago, and the last reading is two hours old. Only half of the added 4% is today's.
+        self.codex(week=40, day=3); a = json.loads((self.d / "codex-answer").read_text()); a["result"]["rateLimits"]["primary"]["resetsAt"] = time.time() + 5 * 86400 - 3600; (self.d / "codex-answer").write_text(json.dumps(a) + "\n")
+        self.check("codex"); self.age("codex", 2); (self.d / "codex-answer").write_text(""); self.policy(codex=90, budget={"enforce": True, "codex": {"week_ends_utc": (NOW + timedelta(days=5, hours=-1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "days": {"3": 5}}})
+        self.assertEqual(self.check("codex")[0], "ok"); self.assertEqual((self.answer["estimate"]["weekly"], self.answer["limit"]), (44, 47))
+
+    def test_a_hold_pressed_during_a_slow_reading_counts(self):
+        self.codex(); self.check("codex"); f = self.d / "bin/codex"; new = json.dumps({**json.loads(self.file.read_text()), "hold": True}); f.write_text(f"#!/bin/sh\ncat > '{self.file}' <<'E'\n{new}\nE\nexit 1\n"); self.assertIn("on hold", self.check("codex")[1])
+
+    def test_a_glitch_never_hides_a_real_reason(self):
+        ask = lambda **e: self.check("claude", "--model", "opus", **e)
+        def broken(**k): self.policy(); self.claude(week=40); self.extra(**k); ask(); self.age("claude", 0.5); (self.d / "claude-answer").write_text("")
+        broken(); self.assertEqual(ask()[0], "ok"); self.assertEqual(ask(ANTHROPIC_API_KEY="x")[0], "hold"); self.policy(hold=True); self.assertEqual(ask()[0], "hold"); self.file.write_text("{"); self.assertEqual(ask()[0], "hold")
+        broken(on=True); self.assertIn("paid extra usage is on", ask()[1])
+        self.claude(week=40); ask(); self.claude(week=40); self.extra(on=True, age=1800); self.assertIn("paid extra usage is on", ask()[1])
+        self.claude(week=40); ask(); self.claude(total_cost_usd=0.05, num_turns=1); self.assertIn("used some of your allowance", ask()[1])
+        self.codex(); self.check("codex"); self.codex(credits="90"); self.check("codex"); self.codex(credits=None); self.assertEqual(self.check("codex")[0], "hold")   # a change isn't forgotten when the balance goes missing
 
     def test_readings_are_shared_for_a_minute(self):
         for _ in range(3): self.run_it("--check", "claude", "--model", "opus")
         self.assertEqual(self.runs(), 1)
-        f = self.data / "reading-claude.json"; r = json.loads(f.read_text()); r["at"] -= 61; f.write_text(json.dumps(r))
+        f = self.data / "reading-claude.json"; r = json.loads(f.read_text()); r["asked"] -= 61; f.write_text(json.dumps(r))
         self.run_it("--check", "claude", "--model", "opus"); self.assertEqual(self.runs(), 2)
 
     def test_credit_change_holds_until_accepted(self):
@@ -146,7 +319,8 @@ class Checks(Case):
         self.codex(credits=None); self.assertEqual(self.check("codex")[0], "ok"); self.assertNotIn("credits_changed", self.answer)   # this account has never had one
         self.codex(credits={"hasCredits": True, "unlimited": False, "balance": None}); self.assertEqual(self.check("codex")[0], "hold")
         self.codex(credits={"hasCredits": False, "unlimited": False, "balance": None}); self.assertEqual(self.check("codex")[0], "ok"); self.assertIs(self.answer["credits_changed"], False)
-        self.codex(credits=None); v, why = self.check("codex"); self.assertEqual(v, "hold"); self.assertIn("can't be ruled out", why)
+        self.codex(credits=None); self.assertEqual(self.check("codex")[0], "ok"); self.assertIs(self.answer["credits_changed"], False)   # seen to be right just now
+        self.credits_age(13); v, why = self.check("codex"); self.assertEqual(v, "hold"); self.assertIn("can't be ruled out", why)
         self.codex(credits="5"); self.assertEqual(self.check("codex")[0], "hold"); self.assertIs(self.answer["credits_changed"], True)
 
     def test_set(self):
@@ -172,6 +346,7 @@ class Checks(Case):
     def test_a_folder_it_cannot_write_to_holds(self):
         self.data.chmod(0o500); self.addCleanup(self.data.chmod, 0o700)
         self.assertIn("sandbox", self.check("codex")[1])
+        self.data.chmod(0o700); self.check("codex"); (self.d / "codex-answer").unlink(); (self.data / "reading-codex.lock").unlink(); self.data.chmod(0o500); self.assertEqual(self.check("codex")[0], "ok"); self.assertNotIn("estimated", self.answer)   # a sandboxed agent can still use the last reading
 
     def test_hold_switch(self):
         self.policy(hold=True, enabled=False); self.assertIn("on hold", self.check("codex")[1]); self.assertEqual(self.check("claude", "--model", "opus")[0], "hold")
@@ -252,11 +427,14 @@ class Checks(Case):
 
     def test_paid_extra_usage_that_cannot_be_told_holds(self):
         def ask(): v, why = self.check("claude", "--model", "opus"); self.assertIn("can't confirm", why); self.assertNotIn("extra_usage", self.answer["reading"]); return v
-        self.extra(age=400); self.assertEqual(ask(), "hold")
         self.extra(account="b"); self.assertEqual(ask(), "hold")
         self.extra(on=None); self.assertEqual(ask(), "hold")
         (self.d / ".claude.json").write_text("{"); self.assertEqual(ask(), "hold")
         (self.d / ".claude.json").unlink(); self.assertEqual(ask(), "hold"); self.assertEqual(self.check("codex")[0], "ok")
+        # It was off a moment ago: a missing report is a glitch, and another account is not.
+        self.extra(); self.assertEqual(self.check("claude", "--model", "opus")[0], "ok"); (self.d / ".claude.json").unlink(); self.assertEqual(self.check("claude", "--model", "opus")[0], "ok"); self.assertIs(self.answer["reading"]["extra_usage"], False)
+        f = self.data / "reading-claude.json"; r = json.loads(f.read_text()); r["extraAt"] -= 13 * 3600; f.write_text(json.dumps(r)); self.assertEqual(ask(), "hold")
+        self.extra(); self.check("claude", "--model", "opus"); self.extra(account="b"); self.assertEqual(ask(), "hold")
 
     def test_an_api_key_holds(self):
         for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
@@ -369,6 +547,13 @@ class Sprints(Case):
     def test_help_example_works(self):
         text = self.run_it("--help")[1]; example = re.search(r'usage-check (--add-sprint .*?--approved "[^"]*")', text, re.S)[1].replace("\\\n", " ")
         p = subprocess.run(["/bin/sh", "-c", f'"{BIN}" usage-check {example}'], capture_output=True, text=True, env={"HOME": str(self.d), "PATH": "/usr/bin:/bin", "QUARTERMASTER_HOME": str(self.home)}); self.assertEqual(p.returncode, 0, p.stdout + p.stderr); self.assertEqual(self.saved()["model_limits"], {"fable": 90})
+
+
+def load_tests(loader, tests, pattern):
+    """With PART set to "1/3", for example, only every third test runs."""
+    if not os.environ.get("PART"): return tests
+    k, n = map(int, os.environ["PART"].split("/")); every = [t for group in tests for t in group]
+    return unittest.TestSuite(every[k::n])
 
 
 if __name__ == "__main__": unittest.main()

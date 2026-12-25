@@ -13,7 +13,7 @@ let center: UNUserNotificationCenter? = separate ? nil : .current()
 
 struct Saved: Codable { var expanded = false; var x: Double?; var top: Double?; var used: [String: Int] = [:]; var shown: [String] = []; var levels: [String: Int] = [:]; var installed = Date(); var welcomed = false; var signInAlerted = false; var paidTold: String?
   // Added later, so optional: an older saved file must still load.
-  var remind: [String: [String]]? = nil; var remindHour: Int? = nil; var widgetHidden: Bool? = nil; var loginAsked: Bool? = nil; var menuBarOff: Bool? = nil; var menuNarrow: Bool? = nil; var sprintsTold: [String]? = nil }
+  var remind: [String: [String]]? = nil; var remindHour: Int? = nil; var widgetHidden: Bool? = nil; var loginAsked: Bool? = nil; var menuBarOff: Bool? = nil; var menuNarrow: Bool? = nil; var sprintsTold: [String]? = nil; var oldTold: [String]? = nil }
 
 final class Model: ObservableObject {
   @Published var claude: ClaudeReading?; @Published var codex: CodexReading?
@@ -24,7 +24,7 @@ final class Model: ObservableObject {
   @Published var saved = Saved()
   @Published var rawPolicy: [String: Any]?; @Published var policyError: String?; @Published var checks: [Check] = []; @Published var history: [String: [Point]] = [:]
   @Published var atLogin = FileManager.default.fileExists(atPath: Model.loginFile.path); var showWidget: ((Bool) -> Void)?
-  var dates: [DateFile] = []
+  var dates: [DateFile] = [], tried: Date?   // when usage was last asked for
   /// Only the tools that are installed are read and shown.
   @Published var hasClaude = tool("claude") != nil; @Published var hasCodex = tool("codex") != nil
   private let file = dataDir.appendingPathComponent("state.json")
@@ -60,11 +60,11 @@ final class Model: ObservableObject {
       var c: Result<ClaudeReading, Error>?; let g = DispatchGroup()
       if wantClaude { g.enter(); DispatchQueue.global(qos: .utility).async { c = Result { try claudeReading(fresh: fresh) }; g.leave() } }
       let x = wantCodex ? Result { try codexReading(fresh: fresh) } : nil; g.wait()
-      DispatchQueue.main.async { self.now = Date(); self.busy = false
-        switch c { case .success(let r)?: self.claude = r; self.claudeFail = nil; self.saved.signInAlerted = false
-          case .failure(let e)?: self.claudeFail = e as? ReadError ?? .other("Claude Code could not be started.")
+      DispatchQueue.main.async { self.now = Date(); self.tried = self.now; self.busy = false
+        switch c { case .success(let r)?: self.claude = r; self.claudeFail = self.now.timeIntervalSince(r.at) < Self.freshFor ? nil : .other("Claude Code has no new figures."); self.saved.signInAlerted = false
+          case .failure(let e)?: self.claudeFail = e as? ReadError ?? .other("Claude Code could not be started."); self.claude = lastClaude()
           case nil: self.claudeFail = nil; self.claude = nil }
-        switch x { case .success(let r)?: self.codex = r; self.codexFail = nil; case .failure(let e)?: self.codexFail = e as? ReadError ?? .other("Codex could not be started."); case nil: self.codex = nil; self.codexFail = nil }
+        switch x { case .success(let r)?: self.codex = r; self.codexFail = nil; case .failure(let e)?: self.codexFail = e as? ReadError ?? .other("Codex could not be started."); self.codex = lastCodex() ?? self.codex; case nil: self.codex = nil; self.codexFail = nil }
         self.reloadPolicy(); self.save(); self.alerts() } }
     #endif
   }
@@ -86,6 +86,10 @@ final class Model: ObservableObject {
         if let a = levelAlert(kind: kind, label: label, meter: m, level: &l, items: self.items, now: self.now) { self.post(a.title, a.body) }; self.saved.levels[kind] = l }
       level("claude", "Claude", self.claudeNow?.week); for x in self.claudeNow?.models ?? [] { level(x.key, x.name, x.meter) }; level("codex", "Codex", self.codexNow?.week)
       if case .signIn? = self.claudeFail, !self.saved.signInAlerted { self.saved.signInAlerted = true; self.post("Sign in to Claude Code again", "Its sign-in ended, so Claude usage can't be read.") }
+      // An hour without a new reading is worth knowing about, although agents carry on.
+      let old = self.installed.filter { p in guard let at = p == "claude" ? self.claude?.at : self.codex?.at, let t = self.tried else { return false }; return t.timeIntervalSince(at) > 3600 }
+      for p in old where self.saved.oldTold?.contains(p) != true { let free = self.basePolicy.map { x in p == "claude" ? !self.claudeStopped && paidRisk(p, extra: self.claude?.extra(self.now), x) == nil : !self.creditsWaiting } ?? false, ends = free ? self.guess(p)?.until : nil; self.post("No new \(providerName(p)) reading for an hour", ends.map { "Agents keep working from an estimate, until \(stamp($0, "EEE h:mm a")) at most." } ?? "Agents that check are told to stop.") }
+      self.saved.oldTold = old
       let paid = paidNews(self); if let n = paid, n.key != self.saved.paidTold { self.post(n.title, n.body) }; self.saved.paidTold = paid?.key
       self.save() } } }
   func post(_ t: String, _ b: String) { let n = UNMutableNotificationContent(); n.title = t; n.body = b; n.sound = .default

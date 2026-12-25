@@ -67,6 +67,7 @@ A weekly allowance is easy to burn in two days, especially with several agents r
 - **Share it out.** Divide what is left across the days until it resets.
 - **Set a ceiling.** You choose how much of the week may be used so far, day by day.
 - **Have agents stop there.** They check the ceiling before starting work, and pause and tell you when they reach it.
+- **Keep them going.** If usage can't be read for a while, agents carry on from an estimate, as long as there is room.
 
 ## Good to know
 
@@ -74,7 +75,7 @@ A weekly allowance is easy to burn in two days, especially with several agents r
 > This is an independent project, shared in case it's useful. It isn't made by, affiliated with or endorsed by Anthropic or OpenAI. Claude and Codex are their products.
 
 - **Your provider has the final word.** The app repeats what Claude Code and Codex report. Your account's own usage page is the authority, especially for anything about billing.
-- **Readings can stop working after an update.** They rely on how Claude Code and Codex report usage today, and either can change. If that happens you'll see "can't read" and `hold`, not a guess. Updating this project, or opening an issue, is the next step.
+- **Readings can stop working after an update.** They rely on how Claude Code and Codex report usage today, and either can change. If that happens you'll see "can't read", and agents go on from [an estimate](docs/POLICY.md#when-there-is-no-new-reading) for up to 12 hours. Updating this project, or opening an issue, is the next step.
 - **Checking is designed to be free.** The Claude check names a model that doesn't exist, so a request that slipped through would have nothing to bill. As a second safeguard, checks stop by themselves if Claude Code ever reports a cost.
 - **It warns, it doesn't lock.** The app can't change your account, and it can't stop a program that never checks or one that is already running. To be sure, also turn off extra usage in Claude's settings and automatic reload in Codex's. An app that uses its own API key is billed separately, and Quartermaster can't see it.
 - **What it has been tried on:** macOS 26 on an Apple silicon Mac, with Claude Code 2.1.353 and Codex CLI 0.174.0. It should also work on macOS 15 and on Intel Macs, but that hasn't been tested. Reports are welcome.
@@ -162,7 +163,7 @@ On the Agents page, copy the setup prompt and paste it into Claude Code or Codex
   ```
 
 - **In a chat, it relies on the agent following your instructions.** It does not block a program that never runs the check, and it does not interrupt work already running.
-- **It needs the real model name.** For a vague one such as `best`, it answers `hold`, because a separate limit for that model could be missed.
+- **Version numbers don't matter.** Every Claude model has the same limit, whether it is Opus 4.6 or 5.6, unless you give a family such as Fable its own. A name that doesn't say the family, such as `best`, gets every model's limit.
 
 ## Reminders and alerts
 

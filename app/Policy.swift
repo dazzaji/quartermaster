@@ -153,18 +153,41 @@ func locked<T>(_ name: String, _ f: () throws -> T) throws -> T {
 
 private func file(_ p: String) -> URL { dataDir.appendingPathComponent("reading-\(p).json") }
 private func saved<T: Decodable>(_ p: String, _ t: T.Type) -> T? { (try? Data(contentsOf: file(p))).flatMap { try? JSONDecoder().decode(t, from: $0) } }
-private func shared<T: Codable>(_ p: String, _ fresh: Bool, _ at: KeyPath<T, Date>, _ read: () throws -> T) throws -> T {
+private func shared<T: Codable>(_ p: String, _ fresh: Bool, _ at: KeyPath<T, Date>, _ last: () -> T?, _ read: () throws -> T) throws -> T {
   try locked("reading-\(p).lock") {
-    if !fresh, let r = saved(p, T.self), (0..<60).contains(Date().timeIntervalSince(r[keyPath: at])) { return r }   // an older one is never used
-    let r = try read(); try? JSONEncoder().encode(r).write(to: file(p), options: .atomic); return r } }
+    func keep(_ r: T) { try? JSONEncoder().encode(r).write(to: file(p), options: .atomic) }
+    if !fresh, let old = saved(p, T.self), (0..<60).contains(Date().timeIntervalSince(old[keyPath: at])), let r = last() { keep(r); return r }
+    do { let r = try read(); keep(r); return r } catch { if let r = last() { keep(r) }; throw error } } }   // a failed reading can still show paid usage, and that must not be forgotten
 
 /// If a check ever costs something, checks stop until the owner starts them again.
 let stopFile = dataDir.appendingPathComponent("claude-stopped")
 var claudeStopped: Bool { FileManager.default.fileExists(atPath: stopFile.path) }
 func claudeReading(fresh: Bool) throws -> ClaudeReading {
-  try shared("claude", fresh, \.at) { if claudeStopped { throw ReadError.spent }
-    do { let r = try readClaude(cwd: quiet); remember("claude", r.at, r.week.used); return r } catch ReadError.spent { try? Data().write(to: stopFile); throw ReadError.spent } } }
-func codexReading(fresh: Bool) throws -> CodexReading { try shared("codex", fresh, \.at) { let r = try readCodex(cwd: quiet); remember("codex", r.at, r.week.used); return r } }
+  try shared("claude", fresh, \.askedAt, lastClaude) { if claudeStopped { throw ReadError.spent }
+    do { var r = try readClaude(cwd: quiet)
+      if let was = savedClaude()?.account, let now = r.account, was != now { forget("claude") }
+      if let old = savedClaude(), r.otherAccount != true, old.account == nil || r.account == nil || old.account == r.account {
+        if usageReport() == nil, old.week.used == r.week.used, old.models.map(\.meter.used) == r.models.map(\.meter.used) { r.at = min(old.at, r.at) }   // the same figures with no date could be old ones
+        r.account = r.account ?? old.account; if old.undated == true, r.undated != true, old.at > r.at { forget("claude") }   // figures with a date replace those without
+        let new = r; if old.at > r.at, old.undated != true || r.undated == true { r = old; r.asked = new.asked; r.extra = new.extra; r.extraAt = new.extraAt }
+        if new.extra == nil || new.extra == false && old.extra != nil && (old.extraAt ?? old.at) > (new.extraAt ?? new.at) { r.extra = old.extra; r.extraAt = old.extraAt ?? old.at } }   // the last that was told
+      remember("claude", r.at, r.week.used); for m in r.models { remember(modelLine(m.key), r.at, m.meter.used) }; return r } catch ReadError.spent { try? Data().write(to: stopFile); throw ReadError.spent } } }
+/// The history file of one model's own limit.
+func modelLine(_ key: String) -> String { "claude-" + key.filter { $0.isLetter || $0.isNumber } }
+func codexReading(fresh: Bool) throws -> CodexReading { try shared("codex", fresh, \.at, lastCodex) { defer { noteCredits(codexSeen?.credits, codexSeen?.at ?? Date()) }; codexSeen = nil; let r = try readCodex(cwd: quiet); remember("codex", r.at, r.week.used); return r } }
+/// Version 0.0.9's first builds dated a reading by when they asked, so the report's own date counts for those.
+private func savedClaude() -> ClaudeReading? { var r = saved("claude", ClaudeReading.self); if let x = r, x.asked == nil, let now = usageReport(), now.mine { r!.at = min(x.at, now.at) }; return r }
+/// The last readings, with whatever is known now about paid usage. None once checks have stopped themselves, or for another account.
+func lastClaude() -> ClaudeReading? { guard !claudeStopped, var r = savedClaude() else { return nil }
+  if let was = r.account, let now = claudeAccount(), was != now { return nil }
+  if let now = usageReport() { if !now.mine { r.extra = nil } else if let x = now.extra, r.extra == nil || now.at >= r.extraAt ?? r.at || x && r.extra != true { r.extra = x; r.extraAt = now.at } }
+  return r }
+func lastCodex() -> CodexReading? { saved("codex", CodexReading.self).map { var r = $0
+  if let s = codexSeen, s.at > r.at { r.credits = s.credits ?? r.credits; if let x = s.short { r.short = Meter(used: x.used, resets: x.resets ?? s.at.addingTimeInterval(5 * 3600)) } }
+  return r } }
+/// A new reading. When there can't be one, the last, with the reason: a glitch is not a reason to stop. A check that cost something is.
+func newest<T>(_ p: String, _ read: () throws -> T, _ last: () -> T?) throws -> (T, String?) {
+  do { return (try read(), nil) } catch ReadError.spent { throw ReadError.spent } catch { guard let old = last() else { throw error }; return (old, explain(error, p)) } }
 /// The end of the week stays true however old the reading is, until it passes.
 func knownWeeks() -> [String: Meter] { var r: [String: Meter] = [:]; r["claude"] = saved("claude", ClaudeReading.self)?.week; r["codex"] = saved("codex", CodexReading.self)?.week; return r }
 
@@ -180,23 +203,51 @@ func explain(_ e: Error, _ p: String) -> String {
 /// `finish` says whether work already under way may be finished.
 struct Verdict { var ok: Bool; var why: String; var used: Double?; var limit: Double?; var finish = true }
 
-/// The model families an agent named. A vague name such as "best" could hide a model's own limit, so it is refused.
-func modelWords(_ model: String, _ known: [String]) throws -> Set<String> {
+/// The model families an agent named. Version numbers never matter: every Claude model has the same limit, unless its family has its own.
+/// A name that doesn't say the family, such as "best", could mean any of them, so all their limits apply and `vague` is true.
+func modelWords(_ model: String, _ known: [String]) -> (words: Set<String>, vague: Bool) {
   let n = model.lowercased() == "opusplan" ? "opus sonnet" : model.lowercased()
   var w = Set((["opus", "sonnet", "haiku", "fable"] + known).filter { n.contains($0) }); for g in groups("claude-([a-z]+)", n) { w.insert(g[1]!) }
-  guard !w.isEmpty else { throw Problem("can't tell which Claude model \"\(model)\" is. Give its full name, for example claude-opus-5-6") }; return w }
+  guard w.isEmpty else { return (w, false) }
+  return groups("claude-[0-9]", n).isEmpty ? (Set(known), true) : ([], false) }
 
 /// The provider's own limits apply, unless the owner allows paid usage and there is some to use (`payable`). Yours apply while the policy is on. `words` are the Claude models that will do the work.
-func verdict(_ name: String, week: Double, session: Double?, models: [String: Double] = [:], words: Set<String> = [], own: Double, whole: Double? = nil, payable: Bool = false, _ p: Policy) -> Verdict {
-  var w = [("weekly", week, own)]
+func verdict(_ name: String, week: Double, session: Double?, models: [String: Double] = [:], words: Set<String> = [], own: Double, whole: Double? = nil, payable: Bool = false, about: Bool = false, _ p: Policy) -> Verdict {
+  let is_ = about ? "is about" : "is"; var w = [("weekly", week, own)]
   for (m, used) in models.sorted(by: { $0.key < $1.key }) where words.contains(m) { w.append(("\(m.capitalized) weekly", used, p.models[m] ?? whole ?? own)) }
   for (m, l) in p.models.sorted(by: { $0.key < $1.key }) where words.contains(m) && models[m] == nil { w.append(("weekly (\(m.capitalized) limit)", week, l)) }
   if p.hold { return Verdict(ok: false, why: "the owner has put new work on hold", used: week, limit: own) }
   for (l, u, _) in w + (session.map { [("session", $0, 0)] } ?? []) where u >= 100 && !(p.paid && payable) { return Verdict(ok: false, why: "\(name) \(l) allowance is used up", used: u, limit: 100, finish: false) }
   if p.enabled { for (l, u, x) in w {
-    if u >= x { return Verdict(ok: false, why: "\(name) \(l) usage is \(show(u))%, \(u > x ? "over" : "at") the \(show(x))% limit. Stop and tell the owner", used: u, limit: x, finish: false) }
-    if u >= x - p.reserve { return Verdict(ok: false, why: "\(name) \(l) usage is \(show(u))%. New work stops at \(show(x - p.reserve))% (the limit is \(show(x))%)", used: u, limit: x) } } }
-  return Verdict(ok: true, why: "\(name) weekly usage is \(show(week))%", used: week, limit: own) }
+    if u >= x { return Verdict(ok: false, why: "\(name) \(l) usage \(is_) \(show(u))%, \(u > x ? "over" : "at") the \(show(x))% limit. Stop and tell the owner", used: u, limit: x, finish: false) }
+    if u >= x - p.reserve { return Verdict(ok: false, why: "\(name) \(l) usage \(is_) \(show(u))%. New work stops at \(show(x - p.reserve))% (the limit is \(show(x))%)", used: u, limit: x) } } }
+  return Verdict(ok: true, why: "\(name) weekly usage \(is_) \(show(week))%", used: week, limit: own) }
+
+/// What an agent is told, and what that rests on. `until` is how long an "ok" would last with no new reading.
+struct Answer { var v: Verdict; var p: Policy; var week: Double; var models: [String: Double]; var session: Double?; var estimated = false; var until: Date? }
+/// Judges a reading against the limits. An old one is judged by where usage probably is now, for up to `graceAge`.
+func judge(_ c: String, _ week: Meter, at: Date, session: Meter?, models: [String: Meter] = [:], words: Set<String> = [], payable: Bool, known: Date? = nil, _ raw: [String: Any], task: String? = nil, now: Date = Date()) throws -> Answer {
+  let age = now.timeIntervalSince(at), line = points(c), hourly = climb(line, at: at, used: week.used, resets: week.resets), over = week.resets.map { $0 <= now } ?? false, name = c.capitalized
+  let paces = Dictionary(uniqueKeysWithValues: models.map { k, m -> (String, Double) in let l = points(modelLine(k)); return (k, l.count < 2 ? hourly : climb(l, at: at, used: m.used, resets: m.resets)) })   // each limit has its own pace
+  func total(_ t: Date) -> Double { later(week, at: at, now: t, hourly: hourly).used }
+  func look(_ t: Date, guess: Bool) throws -> Answer {
+    func move(_ m: Meter, _ pace: Double) -> Meter { guess || m.resets.map { $0 <= t } == true ? later(m, at: at, now: t, hourly: pace) : m }
+    let w = move(week, hourly), m = Dictionary(uniqueKeysWithValues: models.map { ($0.key, move($0.value, paces[$0.key]!).used) }), s = session.flatMap { ($0.resets ?? at.addingTimeInterval(5 * 3600)) > t ? $0.used : nil }   // a session lasts five hours
+    var p = try effective(raw, task: task, resets: w.resets.map { [c: $0] } ?? [:], now: t)
+    // What the estimate adds belongs to the day it is used on.
+    let days = guess ? dayStarts(w.resets ?? t.addingTimeInterval(7 * 86400)).filter { $0 > at && $0 <= t }.map { Point(at: $0.addingTimeInterval(-1), used: total($0.addingTimeInterval(-1))) } : []
+    p.keepToBudget(c, w, line + days, now: t)
+    return Answer(v: verdict(name, week: w.used, session: s, models: m, words: words, own: p.limits[c]!, whole: p.whole[c], payable: payable, about: guess, p), p: p, week: w.used, models: m, session: s, estimated: guess) }
+  var a = try look(now, guess: over)
+  if !a.v.ok, age > freshAge { let v = a.v; a = try look(now, guess: true); a.v = v; return a }   // already over in the confirmed figures
+  if a.v.ok, age > freshAge || over { a = try look(now, guess: true); let was = "\(show(week.used))% was confirmed \(ago(age)) ago"
+    if age > graceAge { a.v = Verdict(ok: false, why: "there has been no new \(name) reading for \(ago(age)). Finish what is under way, then tell the owner", used: a.week, limit: a.p.limits[c]) }
+    else if a.v.ok { a.v.why += ". This is an estimate, because there is no new reading: \(was). Keep working" }
+    else if !a.p.hold { let what = a.v.why.components(separatedBy: " usage ")[0].components(separatedBy: " allowance ")[0]   // an estimate can't say that a limit was passed, so work under way may finish
+      a.v.finish = true; a.v.why = "\(what) usage is about \(show(a.v.used ?? a.week))%, too close to the limit to go on without a new reading. This is an estimate: \(was). Finish what is under way, then tell the owner" } }
+  if a.v.ok { let end = min((a.p.paid ? at : min(at, known ?? at)).addingTimeInterval(graceAge), a.p.paidUntil ?? .distantFuture); var t = now; a.until = min(now, end); while t < end, try look(t, guess: over || t.timeIntervalSince(at) > freshAge).v.ok { a.until = t; t += 60 } }
+  return a }
+func ago(_ s: Double) -> String { let m = max(1, Int(min(s, 1e9) / 60)); return m < 120 ? "\(m) minute\(m == 1 ? "" : "s")" : "\(m / 60) hours" }
 
 /// Why new work could cost money now, or nil. `sure` is false when that only can't be ruled out. `keys` are the settings of the program that asks.
 func paidRisk(_ provider: String, extra: Bool?, keys: [String: String] = [:], _ p: Policy) -> (why: String, sure: Bool)? {
@@ -208,16 +259,36 @@ func paidRisk(_ provider: String, extra: Bool?, keys: [String: String] = [:], _ 
     case true?: return ("Claude's paid extra usage is on, and the owner has not allowed paid usage. Stop and tell the owner. They can turn it off in Claude's settings, under Usage", true)
     case nil: return ("can't confirm that Claude's paid extra usage is off. Try again in a few minutes, then tell the owner", false) } }
 
-/// Remembers the first Codex credit balance it sees. Any change holds Codex work until the owner accepts it. Nil when Codex has never reported one.
-/// A balance that was there before and is now missing can't be checked, so that is a problem and not a "no".
-func creditsChanged(_ balance: String?, accept: Bool = false) throws -> Bool? {
-  let f = dataDir.appendingPathComponent("codex-credits.json"), known = FileManager.default.fileExists(atPath: f.path)
-  guard let balance else { if known { throw Problem("Codex did not report your credit balance, so a change can't be ruled out") }; return nil }
-  if balance == "unknown" { throw Problem("Codex says there are credits but not how many, so a change can't be ruled out") }
-  if !accept, known {
-    guard let d = try? Data(contentsOf: f), let k = try? JSONDecoder().decode([String: String].self, from: d)["accepted"] else { throw Problem("the saved Codex credit balance can't be read") }
-    return k != balance }
-  try JSONEncoder().encode(["accepted": balance]).write(to: f, options: .atomic); return false }
+/// The Codex credit balance the owner accepted, the last one Codex told (`now`), and when. The first one seen is accepted.
+/// Only a reading from Codex and the owner's acceptance change it.
+private let creditsFile = dataDir.appendingPathComponent("codex-credits.json")
+private var creditMemo: (accepted: String?, now: String, at: Date)?   // in case it can't be written
+private func creditNote() -> (accepted: String?, now: String, at: Date)? { let f = creditFile(); if let m = creditMemo, let x = f, m.at > x.at { return m }; return f }
+private func creditFile() -> (accepted: String?, now: String, at: Date)? {
+  guard let k = (try? Data(contentsOf: creditsFile)).flatMap({ try? JSONDecoder().decode([String: String].self, from: $0) }) else { return nil }
+  if let n = k["now"], let t = k["at"].flatMap(Double.init) { return (k["accepted"], n, Date(timeIntervalSince1970: t)) }
+  // An earlier version kept only the accepted balance, and the last one in its reading.
+  guard let a = k["accepted"] else { return nil }; if let r = saved("codex", CodexReading.self), let b = r.credits, b != "unknown" || Double(a) == 0 { return (a, b, r.at) }
+  return (a, a, (try? FileManager.default.attributesOfItem(atPath: creditsFile.path))?[.modificationDate] as? Date ?? .distantPast) }
+private func writeCredits(_ accepted: String?, _ now: String, _ at: Date) throws { creditMemo = (accepted, now, at); var k = ["now": now, "at": "\(at.timeIntervalSince1970)"]; k["accepted"] = accepted; try JSONEncoder().encode(k).write(to: creditsFile, options: .atomic) }
+/// Credits without an amount say nothing new, unless there were none before.
+func noteCredits(_ balance: String?, _ at: Date) {
+  let k = creditNote(); if k == nil, FileManager.default.fileExists(atPath: creditsFile.path) { return }
+  guard let b = balance, b != "unknown" || k == nil || k!.accepted.flatMap(Double.init) == 0 else { if let k { try? writeCredits(k.accepted, k.now, k.at) }; return }
+  if let k, k.at > at { return }; try? writeCredits(k?.accepted ?? (b == "unknown" ? nil : b), b, at) }
+/// The last balance Codex told, while it still counts.
+func creditsNow() -> String? { creditNote().flatMap { Date().timeIntervalSince($0.at) < graceAge ? $0.now : nil } }
+/// Whether the balance changed. Any change holds Codex work until the owner accepts it. Nil when Codex has never reported one.
+/// A balance that goes missing counts as unchanged for `graceAge`. After that it is a problem.
+func creditsChanged() throws -> Bool? {
+  guard FileManager.default.fileExists(atPath: creditsFile.path) else { return nil }
+  guard let k = creditNote() else { throw Problem("the saved Codex credit balance can't be read") }
+  guard let a = k.accepted else { throw Problem("Codex says there are credits but not how many, so a change can't be ruled out") }
+  if k.now != a, Double(k.now) == nil || Double(k.now) != Double(a) { return true }   // "0" and "0.00" are the same
+  if Date().timeIntervalSince(k.at) > graceAge { throw Problem("Codex did not report your credit balance, so a change can't be ruled out") }
+  return false }
+func creditsConfirmed() -> Date? { creditNote()?.at }
+func acceptCredits() throws { guard let k = creditNote(), k.now != "unknown" else { throw Problem("Codex did not report your credit balance, so there is nothing to accept") }; try writeCredits(k.now, k.now, Date()) }
 
 /// A record of each answer, for the Agents page. Losing one never changes an answer.
 struct Check: Codable { var at: Date; var agent: String?; var provider: String; var task: String?; var ok: Bool; var used: Double?; var limit: Double?; var why: String; var model: String? = nil }
@@ -252,9 +323,9 @@ func setupPrompt(_ a: Agent) -> String {
 
   \(a.provider == "claude" ? "Give the full name of the model that will do the work, for example claude-opus-5-6. Before using Codex, run `\(codex)` too." : "Before using Claude, run `\(claude)` too, with the full name of the model.")
 
-  - On "ok", go ahead. Check again during long work.
+  - On "ok", go ahead. Check again during long work. An "ok" that is an estimate counts in full, so keep working.
   - On "hold", start nothing new. Finish or save what is under way, then tell me the reason.
-  - If the check is missing or fails, pause and tell me. If you run in a sandbox, ask to run it outside.
+  - If the check gives no answer, try once more, outside the sandbox if you run in one. Then go by your last answer: after an "ok", keep working until its `keep_going_until`, and mention it when you report. With no earlier "ok", or after that time, start nothing new and tell me.
   - Add `--task NAME` only for a sprint or task I have named. If you aren't sure which one I mean, run `\(command) --sprints` and compare the descriptions with your work. If none clearly fits, ask me. Never pick one because its limit is higher.
   - Never change my limits, use a reset, accept a credit change, buy credits switch to an API key or allow paid usage unless I ask for exactly that. When I ask you to set a sprint budget, `\(command) --help` shows how.
   """ }
@@ -268,7 +339,7 @@ func sprintPrompt(_ name: String, _ covers: [String], until: Date?, about: Strin
   \(lines.joined(separator: "\n"))
 
   Put your own name in place of YOUR NAME, for example Codex.\(covers.contains("claude") ? " Use the full name of the Claude model that will do the work, for example claude-opus-5-6." : "")\(lines.count > 1 ? " Run the one for the program doing the work." : "")
-  On "ok", go ahead. On "hold", or if the check fails, start nothing new and tell me the reason.
+  On "ok", go ahead. On "hold", start nothing new and tell me the reason. If the check gives no answer, go by your last answer: an "ok" counts until its `keep_going_until`.
   Use `--task \(name)` for this work only\(until.map { ", and only until \(stamp($0, "EEE MMM d, h:mm a"))" } ?? ""). Check all other work without it.
   Run it once now and tell me what it says.
   """ }
@@ -347,7 +418,7 @@ func usageCheck(_ args: [String]) -> Int32 {
       for (x, m) in w where m.resets.map({ $0 > Date() }) == true { p.keepToBudget(x, m, points(x), now: Date()) }
       out(number(p)); return 0 }
     if o["--resume-claude"] != nil { try? FileManager.default.removeItem(at: stopFile); print("Claude checks are on."); return 0 }
-    if o["--accept-credits"] != nil { _ = try creditsChanged(codexReading(fresh: true).credits, accept: true); print("Accepted the current Codex credit balance."); return 0 }
+    if o["--accept-credits"] != nil { guard let b = try codexReading(fresh: true).credits, b != "unknown" else { throw Problem("Codex did not report your credit balance, so there is nothing to accept") }; try acceptCredits(); print("Accepted the current Codex credit balance."); return 0 }
     if let s = o["--setup"] { guard let a = agents.first(where: { $0.id == s }) else { return wrong("--setup needs claude-code or codex") }; print(setupPrompt(a)); return 0 }
     if let n = o["--handoff"] { let raw = try readPolicy(); _ = try effective(raw, task: n)
       let k = taskKey(raw, n)!, s = try entries(raw, "exceptions")[k].map { try sprint(k, $0, 0) }
@@ -357,26 +428,27 @@ func usageCheck(_ args: [String]) -> Int32 {
       if c == "claude" && o["--model"] == nil { return wrong("--check claude needs --model, so a limit for that model is not missed") }
       func note(_ v: Verdict) { record(Check(at: Date(), agent: who, provider: c, task: task, ok: v.ok, used: v.used, limit: v.limit, why: v.why, model: o["--model"])) }
       do {
-        let raw = try readPolicy(); _ = try effective(raw, task: task)
-        var v: Verdict, reading: [String: Any], at: Date, p: Policy, words: Set<String> = [], extra: Bool?, credits: Bool?
-        if c == "claude" { let r = try claudeReading(fresh: fresh); at = r.at; extra = r.extra
-          p = try effective(raw, task: task, resets: r.week.resets.map { [c: $0] } ?? [:])
-          p.keepToBudget(c, r.week, points(c), now: Date())
-          let m = Dictionary(r.models.map { ($0.key, $0.meter.used) }) { max($0, $1) }
-          words = try modelWords(o["--model"]!, Array(m.keys) + Array(p.models.keys))
-          v = verdict("Claude", week: r.week.used, session: r.session?.used, models: m, words: words, own: p.limits[c]!, whole: p.whole[c], payable: r.extra == true, p)
-          reading = ["weekly": tidy(r.week.used), "models": m.mapValues(tidy)]; if let s = r.session { reading["session"] = tidy(s.used) }; if let x = r.week.resets { reading["resets"] = ISO8601DateFormatter().string(from: x) }; if let x = r.extra { reading["extra_usage"] = x }
-        } else { let r = try codexReading(fresh: fresh); at = r.at
-          p = try effective(raw, task: task, resets: r.week.resets.map { [c: $0] } ?? [:])
-          p.keepToBudget(c, r.week, points(c), now: Date())
-          v = verdict("Codex", week: r.week.used, session: r.short?.used, own: p.limits[c]!, payable: r.hasCredits, p)
-          let changed: Bool?; do { changed = try creditsChanged(r.credits) } catch { if !p.paid { throw error }; changed = nil }; credits = changed
-          if !p.paid, changed == true { v.ok = false; v.finish = false; v.limit = nil; v.why = "the Codex credit balance changed. The owner should look into it, then accept it in the app" }
+        var raw = try readPolicy(); _ = try effective(raw, task: task)
+        var a: Answer, reading: [String: Any], at: Date, words: Set<String> = [], vague = false, extra: Bool?, credits: Bool?, trouble: String?
+        if c == "claude" { let r: ClaudeReading; (r, trouble) = try newest(c, { try claudeReading(fresh: fresh) }, lastClaude); at = r.at; raw = try readPolicy()   // reading takes a while, and the limits may have changed
+          let told = r.extraAt ?? r.at; extra = r.extra(Date())
+          let m = Dictionary(r.models.map { ($0.key, $0.meter) }) { $0.used > $1.used ? $0 : $1 }
+          (words, vague) = modelWords(o["--model"]!, ["opus", "sonnet", "haiku", "fable"] + Array(m.keys) + Array(try effective(raw, task: task).models.keys))
+          a = try judge(c, r.week, at: at, session: r.session, models: m, words: words, payable: r.extra == true, known: told, raw, task: task)
+          reading = ["weekly": tidy(r.week.used), "models": m.mapValues { tidy($0.used) }]; if let s = r.session { reading["session"] = tidy(s.used) }; if let x = r.week.resets { reading["resets"] = ISO8601DateFormatter().string(from: x) }; if let x = extra { reading["extra_usage"] = x }
+        } else { let r: CodexReading; (r, trouble) = try newest(c, { try codexReading(fresh: fresh) }, lastCodex); at = r.at; raw = try readPolicy()
+          a = try judge(c, r.week, at: at, session: r.short, payable: r.hasCredits, known: creditsConfirmed(), raw, task: task)
+          let changed: Bool?; do { changed = try creditsChanged() } catch { if !a.p.paid { throw error }; changed = nil }; credits = changed
+          if !a.p.paid, changed == true { var v = a.v; v.ok = false; v.finish = false; v.limit = nil; v.why = "the Codex credit balance changed. The owner should look into it, then accept it in the app"; a.v = v }
           reading = ["weekly": tidy(r.week.used)]; if let s = r.short { reading["session"] = tidy(s.used) }; if let x = r.week.resets { reading["resets"] = ISO8601DateFormatter().string(from: x) } }
+        let p = a.p; var v = a.v
+        if vague, !v.ok, !p.hold { v.why += ". \"\(o["--model"]!)\" doesn't say which Claude model it is, so every model's limit applies. With the full name, for example claude-opus-5-6, only its own does" }
         if let x = paidRisk(c, extra: extra, keys: ProcessInfo.processInfo.environment, p), v.ok || x.sure { v = Verdict(ok: false, why: x.why, used: v.used, limit: nil, finish: !x.sure) }
         if !v.ok, p.byBudget.contains(c), v.limit == p.limits[c] { v.why += ". That is today’s budget" }
         note(v)
-        var d: [String: Any] = ["verdict": v.ok ? "ok" : "hold", "why": v.why, "seconds_old": Int(Date().timeIntervalSince(at)), "reading": reading, "limit": tidy(p.limits[c]!), "limits_on": p.enabled, "paid_usage_allowed": p.paid, "policy": p.status.hasPrefix("exception until") && !p.freed.contains(c) && (c != "claude" || p.freedModels.isDisjoint(with: words)) ? "general, because the exception for \(task ?? "") does not cover \(c)" : p.status]
+        var d: [String: Any] = ["verdict": v.ok ? "ok" : "hold", "why": v.why, "seconds_old": Int(max(0, min(1e9, Date().timeIntervalSince(at)))), "reading": reading, "limit": tidy(p.limits[c]!), "limits_on": p.enabled, "paid_usage_allowed": p.paid, "policy": p.status.hasPrefix("exception until") && !p.freed.contains(c) && (c != "claude" || p.freedModels.isDisjoint(with: words)) ? "general, because the exception for \(task ?? "") does not cover \(c)" : p.status]
+        if a.estimated { d["estimated"] = true; var e: [String: Any] = ["weekly": tidy(a.week), "models": a.models.mapValues(tidy)]; if let x = a.session { e["session"] = tidy(x) }; d["estimate"] = e; if let trouble { d["no_new_reading_because"] = trouble } }
+        if v.ok, let u = a.until { d["keep_going_until"] = ISO8601DateFormatter().string(from: u) }
         if !v.ok { d["may_finish_current_work"] = v.finish }; if let t = task { d["task"] = t; if t != asked { d["asked_for"] = asked }; if let s = sprints(raw).first(where: { $0.name == t }), !s.about.isEmpty { d["task_description"] = s.about } }
         if let n = p.day[c] { d["day_of_week_plan"] = n }; if let x = credits { d["credits_changed"] = x }
         out(d); return v.ok ? 0 : 3

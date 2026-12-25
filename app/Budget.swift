@@ -9,9 +9,13 @@ private func pointsFile(_ p: String) -> URL { dataDir.appendingPathComponent("hi
 func points(_ p: String) -> [Point] { (try? Data(contentsOf: pointsFile(p))).flatMap { try? JSONDecoder().decode([Point].self, from: $0) } ?? [] }
 /// Keeps eight days. While nothing changes, only the first and last reading are kept. Call it while holding the provider's reading lock.
 func remember(_ p: String, _ at: Date, _ used: Double) {
+  if let last = points(p).last?.at, last > at, last < Date() { return }   // old figures again
   var l = points(p).filter { at.timeIntervalSince($0.at) < 8 * 86400 && $0.at < at }
   if l.count > 1, l[l.count - 1].used == used, l[l.count - 2].used == used { l.removeLast() }
   try? JSONEncoder().encode(l + [Point(at: at, used: used)]).write(to: pointsFile(p), options: .atomic) }
+
+/// Another account's history says nothing about this one's pace.
+func forget(_ p: String) { for f in (try? FileManager.default.contentsOfDirectory(at: dataDir, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent.hasPrefix("history-\(p)") { try? FileManager.default.removeItem(at: f) } }
 
 struct Pace { var used: Double; var minutes: Int
   /// An even week uses about 0.6% an hour. This is at least five times that.
@@ -24,6 +28,24 @@ func pace(_ l: [Point], used: Double, now: Date) -> Pace? {
   if let i = l.lastIndex(where: { $0.at <= start }), i + 1 < l.count, l[i + 1].used == l[i].used || l[i + 1].at.timeIntervalSince(l[i].at) <= 3600 { return since(l[i].used, 60) }
   guard let f = l.first(where: { $0.at > start }), now.timeIntervalSince(f.at) >= 600 else { return nil }
   return since(f.used, Int(now.timeIntervalSince(f.at) / 60)) }
+
+// MARK: Going on without a new reading
+
+/// The longest agents go by an estimate.
+let graceAge = 12 * 3600.0
+/// How much of the week to expect each hour: half as much again as in the three hours before the last reading, and 2% at least.
+func climb(_ l: [Point], at: Date, used: Double, resets: Date? = nil) -> Double {
+  var l = l.filter { $0.at < at } + [Point(at: at, used: used)]; if let s = resets?.addingTimeInterval(-7 * 86400), let i = l.firstIndex(where: { $0.at > s }), i > 0 { l.insert(Point(at: s, used: 0), at: i) }   // the week began at zero
+  let from = l.lastIndex { $0.at <= at.addingTimeInterval(-3 * 3600) } ?? 0
+  let rise = zip(l[from...], l[from...].dropFirst()).reduce(0.0) { $0 + ($1.1.used < $1.0.used - 0.5 ? $1.1.used : max(0, $1.1.used - $1.0.used)) }   // lower means a reset, so count from zero
+  return max(2, 1.5 * rise / min(3, max(1, at.timeIntervalSince(l[from].at) / 3600))) }
+extension ClaudeReading {
+  /// Whether extra usage is on, as far as that still counts. "Off" stands for `graceAge`, "on" until it is seen off.
+  func extra(_ now: Date) -> Bool? { extra == false && now.timeIntervalSince(extraAt ?? at) > graceAge ? nil : extra } }
+/// Where a meter read at `at` probably is by `now`. After its reset it counts again from zero.
+func later(_ m: Meter, at: Date, now: Date, hourly: Double) -> Meter {
+  var m = m, from = at; if let r = m.resets, r <= now { m.used = 0; from = max(r, at); m.resets = r.addingTimeInterval(7 * 86400) }
+  m.used = min(100, ((m.used + hourly * max(0, now.timeIntervalSince(from)) / 3600) * 10).rounded() / 10); return m }
 
 // MARK: Sharing out what is left
 
