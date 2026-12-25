@@ -549,6 +549,36 @@ class Sprints(Case):
         p = subprocess.run(["/bin/sh", "-c", f'"{BIN}" usage-check {example}'], capture_output=True, text=True, env={"HOME": str(self.d), "PATH": "/usr/bin:/bin", "QUARTERMASTER_HOME": str(self.home)}); self.assertEqual(p.returncode, 0, p.stdout + p.stderr); self.assertEqual(self.saved()["model_limits"], {"fable": 90})
 
 
+class ReadmeScript(unittest.TestCase):
+    """The script people copy from the README, exactly as it stands there."""
+    def run_it(self, claude, codex, shell="/bin/sh"):
+        text = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        script = text.split("## Just check usage, without the app")[1].split("```sh\n")[1].split("```")[0]
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in {"claude": claude, "codex": codex, "sleep": "exit 0"}.items():
+                if body: (Path(d) / name).write_text("#!/bin/sh\n" + body + "\n"); (Path(d) / name).chmod(0o755)
+            (Path(d) / "check-usage.sh").write_text(script)
+            r = subprocess.run([shell, "check-usage.sh"], cwd=d, env={"PATH": d + ":/usr/bin:/bin", "HOME": d}, capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stderr, ""); return r.stdout.splitlines()
+
+    def test_readings(self):
+        at = int(time.time()); limits = {"limitId": "codex", "primary": {"usedPercent": 31, "windowDurationMins": 300, "resetsAt": at + 7200}, "secondary": {"usedPercent": 12.5, "windowDurationMins": 10080, "resetsAt": at + 324000}}
+        other = {"x": {"primary": {"usedPercent": 99, "windowDurationMins": 10080, "resetsAt": at}}}
+        codex = "cat > asked.txt; grep -q account/rateLimits/read asked.txt || exit 1; echo '" + json.dumps({"id": 2, "result": {"rateLimits": limits, "rateLimitsByLimitId": other}}, separators=(",", ":")) + "'"
+        claude = """[ "$*" = "-p /usage --model usage-check-only --setting-sources  --strict-mcp-config --no-session-persistence" ] || exit 1
+printf 'You are using your subscription\\n\\nCurrent session: 7%% used\\nCurrent week (all models): 44%% used\\n\\n  95%%  Review sessions\\n'"""
+        want = ["Claude Code", "Current session: 7% used", "Current week (all models): 44% used", "Codex", "Current 5-hour session: 31% used, resets in 2 hours", "Current week: 12.5% used, resets in 90 hours"]
+        for shell in ("/bin/sh", "/bin/zsh", "/bin/dash"): self.assertEqual(self.run_it(claude, codex, shell), want)
+        limits["secondary"] = None; limits["primary"]["windowDurationMins"] = 10080
+        only = "cat > /dev/null; echo '" + json.dumps({"id": 2, "result": {"rateLimits": limits}}, separators=(",", ":")) + "'"
+        self.assertEqual(self.run_it(claude, only)[-2:], ["Codex", "Current week: 31% used, resets in 2 hours"])
+
+    def test_no_reading(self):
+        want = ["Claude Code", "No reading. Is Claude Code installed and signed in? A sandbox can block this too.", "Codex", "No reading. Is Codex installed and signed in? A sandbox can block this too."]
+        self.assertEqual(self.run_it(None, None), want)
+        self.assertEqual(self.run_it("echo Please log in; exit 1", """cat > /dev/null; echo '{"id":2,"error":{"message":"not signed in"}}'"""), want)
+
+
 def load_tests(loader, tests, pattern):
     """With PART set to "1/3", for example, only every third test runs."""
     if not os.environ.get("PART"): return tests

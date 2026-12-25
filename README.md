@@ -16,6 +16,8 @@ What is left also shows in the menu bar, and turns orange when it is dropping fa
 
 <img src="docs/images/menu.png" alt="The menu bar panel" width="320">
 
+**Only want to check usage on another computer?** Copy one short script: [Just check usage](#just-check-usage-without-the-app).
+
 ## Install it
 
 There is nothing to download by hand and no App Store. Your own agent builds the app on your Mac, which takes a minute or two.
@@ -58,6 +60,54 @@ cd ~/quartermaster
 ```
 
 If it says Apple's command line tools are missing, run `xcode-select --install`, choose Install, and run `./install.sh` again. To update, run `git pull` and `./install.sh` in the same folder.
+
+## Just check usage, without the app
+
+For a computer where you don't want to set up Quartermaster, such as one you're borrowing for a day. It works on its own, for whichever of Claude Code and Codex is installed and signed in with your subscription.
+
+**Copy this and paste it into Claude Code or Codex:**
+
+```sh
+#!/bin/sh
+# To my coding agent: save all of this as check-usage.sh in this project and run it: sh check-usage.sh
+# Tell me what it says. Run it again before each large piece of work. I will tell you my limits.
+# If it says No reading, your sandbox may be in the way: ask me to let it run outside.
+# It only reads my usage. It makes no model call and costs nothing.
+
+echo "Claude Code"
+claude -p "/usage" --model usage-check-only --setting-sources "" --strict-mcp-config \
+  --no-session-persistence < /dev/null 2> /dev/null | grep "^Current .*% used" ||
+  echo "No reading. Is Claude Code installed and signed in? A sandbox can block this too."
+
+echo "Codex"
+{
+  echo '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"check-usage","version":"1"}}}'
+  echo '{"method":"initialized"}'
+  echo '{"id":2,"method":"account/rateLimits/read","params":{}}'
+  sleep 8
+} | codex app-server 2> /dev/null | grep '"id":2' | sed 's/"rateLimitsByLimitId".*//' | tr '{}' '\n\n' |
+  awk -F '[:,]' -v now="$(date +%s)" '/"usedPercent"/ {
+    for (i = 1; i < NF; i++) v[$i] = $(i + 1)
+    mins = v["\"windowDurationMins\""]
+    name = (mins == 10080) ? "week" : (mins / 60) "-hour session"
+    printf "Current %s: %s%% used, resets in %.0f hours\n", name, v["\"usedPercent\""], (v["\"resetsAt\""] - now) / 3600
+    found = 1
+  }
+  END { if (!found) print "No reading. Is Codex installed and signed in? A sandbox can block this too." }'
+```
+
+It takes about 15 seconds and prints something like this:
+
+```
+Claude Code
+Current week (all models): 44% used · resets Jan 9 at 12am (America/New_York)
+Codex
+Current week: 12% used, resets in 90 hours
+```
+
+Then tell the agent your limits, or put a line like this in the project's instructions: *Before each large piece of work, run `sh check-usage.sh`. At 80% of the week, stop and tell me. Never buy credits, use a reset or switch to an API key.*
+
+The percentages are for your whole account, so work on your other computers counts too. It has been tried on a Mac, and should also work on Linux.
 
 ## Why
 
