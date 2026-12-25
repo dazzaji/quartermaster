@@ -30,9 +30,13 @@ struct Grab: NSViewRepresentable { let move: (CGFloat) -> Void, end: (CGFloat) -
   func makeNSView(context: Context) -> Pad { Pad() }
   func updateNSView(_ v: Pad, context: Context) { v.move = move; v.end = end } }
 
+let appIcon = Bundle.main.url(forResource: "icon", withExtension: "icns").flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage!
+
 struct MainView: View { @ObservedObject var m: Model; @ObservedObject var s: Screen
   var body: some View { HStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 3) { ForEach(Page.allCases, id: \.self) { p in let on = p == s.page
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 9) { Image(nsImage: appIcon).resizable().frame(width: 34, height: 34).accessibilityHidden(true); label("Quartermaster", 15, .bold).lineLimit(1).fixedSize() }.padding(.leading, 3).padding(.bottom, 12).accessibilityElement(children: .combine)
+        ForEach(Page.allCases, id: \.self) { p in let on = p == s.page
           Button { s.page = p } label: { HStack(spacing: 9) { Image(systemName: p.icon).font(.system(size: 14)).frame(width: 20).foregroundStyle(on ? .white : Color.calm); label(p.rawValue, 14, on ? .semibold : .regular); Spacer()
               if p == .agents && !m.anyAgent { Circle().fill(Color.warn).frame(width: 7, height: 7).accessibilityLabel("Not set up yet") } }
             .padding(.horizontal, 9).frame(height: 32).background(on ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []) }
@@ -52,7 +56,7 @@ struct MainView: View { @ObservedObject var m: Model; @ObservedObject var s: Scr
     case .sprints: return "Give one piece of work its own limit"
     case .reminders: return "Be warned before something expires"
     case .agents: return "Have your agents check your limits before they start work"
-    case .settings: return "Usage Widget \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")" } }
+    case .settings: return "Quartermaster \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")" } }
   var broken: some View { HStack(spacing: 12) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.warn).font(.system(size: 18)); Line(t: "Your limits can’t be read, so every check answers hold", s: (m.policyError ?? "").prefix(1).uppercased() + (m.policyError ?? "").dropFirst() + "."); Spacer(); Button("Show File") { NSWorkspace.shared.activateFileViewerSelecting([policyFile]) } }
     .padding(14).background(Color.warn.opacity(0.17), in: RoundedRectangle(cornerRadius: 12)) }
 
@@ -201,7 +205,7 @@ struct MainView: View { @ObservedObject var m: Model; @ObservedObject var s: Scr
       Divider(); Setting(t: "Menu bar", s: "Shows what is left at the top of the screen. Orange means it is dropping fast or nearly gone." + (m.saved.menuNarrow == true ? " It is short of space there, so Cl is Claude and Cx is Codex." : ""), on: m.menuBarOn) { m.menuBarOn = $0 }
       if m.menuBarOn && m.menuHidden { hiddenItem }
       Divider(); Setting(t: "Desktop widget", s: "Alerts keep working while it is hidden.", on: m.widgetOn) { m.widgetOn = $0 } }
-    Card { HStack { Line(t: "Alerts", s: separate ? "Not available in a separate copy." : m.alertsOff ? "Off. Allow them in System Settings > Notifications > Usage Widget." : "On. If they never appear, a Focus mode may be hiding them."); Spacer(); Button("Send a Test Alert") { m.post("Usage Widget test alert", "Alerts are working.") }.disabled(m.alertsOff || center == nil) } }
+    Card { HStack { Line(t: "Alerts", s: separate ? "Not available in a separate copy." : m.alertsOff ? "Off. Allow them in System Settings > Notifications > Quartermaster." : "On. If they never appear, a Focus mode may be hiding them."); Spacer(); Button("Send a Test Alert") { m.post("Quartermaster test alert", "Alerts are working.") }.disabled(m.alertsOff || center == nil) } }
     Card { ForEach(agents, id: \.id) { a in HStack { label(a.name, 14, .medium); Spacer(); label(tool(a.provider) ?? "Not found on this Mac", 12, .regular, dim).textSelection(.enabled) } } }
     Card { HStack { Line(t: "Your files", s: "Limits, dates and readings stay in one folder on this Mac."); Spacer(); Button("Show in Finder") { NSWorkspace.shared.open(folder) } } } }
 }
@@ -258,9 +262,9 @@ extension Model {
 
   // MARK: Settings
   var widgetOn: Bool { get { saved.widgetHidden != true } set { saved.widgetHidden = !newValue; save(); showWidget?(newValue) } }
-  static let loginFile = URL(fileURLWithPath: home + "/Library/LaunchAgents/local.usage-widget.plist")
+  static let loginFile = URL(fileURLWithPath: home + "/Library/LaunchAgents/local.quartermaster.plist")
   func setLogin(_ on: Bool) { if on {
-      let p: [String: Any] = ["Label": "local.usage-widget", "ProgramArguments": ["/usr/bin/open", "-g", Bundle.main.bundlePath, "--args", "--background"], "RunAtLoad": true, "LimitLoadToSessionType": "Aqua", "AssociatedBundleIdentifiers": ["local.usage-widget.UsageWidget"]]
+      let p: [String: Any] = ["Label": "local.quartermaster", "ProgramArguments": ["/usr/bin/open", "-g", Bundle.main.bundlePath, "--args", "--background"], "RunAtLoad": true, "LimitLoadToSessionType": "Aqua", "AssociatedBundleIdentifiers": ["local.quartermaster.Quartermaster"]]
       try? FileManager.default.createDirectory(at: Self.loginFile.deletingLastPathComponent(), withIntermediateDirectories: true)
       if let d = try? PropertyListSerialization.data(fromPropertyList: p, format: .xml, options: 0) { try? d.write(to: Self.loginFile, options: .atomic) }
     } else { try? FileManager.default.removeItem(at: Self.loginFile) }; atLogin = FileManager.default.fileExists(atPath: Self.loginFile.path) }
@@ -270,7 +274,7 @@ extension Model {
 final class MainWindow: NSObject, NSWindowDelegate { private(set) var window: NSWindow?; let screen = Screen()
   func show(_ m: Model, _ page: Page?) { if let page { screen.page = page }
     if window == nil { let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 660), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-      w.title = "Usage Widget"; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true; w.isReleasedWhenClosed = false; w.appearance = NSAppearance(named: .darkAqua); w.delegate = self
+      w.title = "Quartermaster"; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true; w.isReleasedWhenClosed = false; w.appearance = NSAppearance(named: .darkAqua); w.delegate = self
       w.contentView = NSHostingView(rootView: MainView(m: m, s: screen)); w.setContentSize(NSSize(width: 900, height: 660)); w.center(); window = w }
     m.now = Date(); m.reloadPolicy(); NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true); window!.makeKeyAndOrderFront(nil) }
   func windowWillClose(_ n: Notification) { NSApp.setActivationPolicy(.accessory) } }
@@ -278,6 +282,6 @@ final class MainWindow: NSObject, NSWindowDelegate { private(set) var window: NS
 func mainMenu() -> NSMenu { let bar = NSMenu()
   func add(_ t: String, _ l: [(String, Selector, String)]) { let i = NSMenuItem(), n = NSMenu(title: t); for (x, s, k) in l { if x == "-" { n.addItem(.separator()) } else { n.addItem(NSMenuItem(title: x, action: s, keyEquivalent: k)) } }; i.submenu = n; bar.addItem(i) }
   let none = #selector(NSApplication.hide(_:))
-  add("Usage Widget", [("About Usage Widget", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), ("-", none, ""), ("Hide Usage Widget", none, "h"), ("Quit Usage Widget", #selector(NSApplication.terminate(_:)), "q")])
+  add("Quartermaster", [("About Quartermaster", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), ("-", none, ""), ("Hide Quartermaster", none, "h"), ("Quit Quartermaster", #selector(NSApplication.terminate(_:)), "q")])
   add("Edit", [("Undo", Selector(("undo:")), "z"), ("-", none, ""), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
   add("Window", [("Close", #selector(NSWindow.performClose(_:)), "w"), ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")]); return bar }

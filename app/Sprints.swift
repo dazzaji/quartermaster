@@ -44,7 +44,7 @@ func whenText(_ s: Sprint, _ now: Date) -> String { switch s.state(now) { case "
 
 /// An alert for each sprint an agent added or changed, so one never appears without the owner hearing of it.
 func sprintNews(_ l: [Sprint], told: [String]) -> [Alert] { l.compactMap { s in guard let b = s.by, !told.contains(s.mark) else { return nil }
-  return Alert(ids: [s.mark], title: "Sprint budget set: \(s.name)", body: "\(amountText(s)), \(whenText(s, Date())). Set by \(b). If you didn’t ask for this, remove it in Usage Widget.") } }
+  return Alert(ids: [s.mark], title: "Sprint budget set: \(s.name)", body: "\(amountText(s)), \(whenText(s, Date())). Set by \(b). If you didn’t ask for this, remove it in Quartermaster.") } }
 extension Sprint { var mark: String { "\(name) \(amountText(self)) \(Int(start.timeIntervalSince1970)) \(Int(end.timeIntervalSince1970))" } }
 
 private final class Copied: ObservableObject { @Published var done = false }

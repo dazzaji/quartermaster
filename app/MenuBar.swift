@@ -25,7 +25,7 @@ final class MenuBar: NSObject, NSPopoverDelegate { let m: Model, sprints = Sprin
   func update() {
     guard m.menuBarOn else { if let i = item { popover.close(); NSStatusBar.system.removeStatusItem(i); item = nil }; return }
     if item == nil { let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength); if !separate { i.autosaveName = place }; i.button?.target = self; i.button?.action = #selector(click); i.button?.sendAction(on: [.leftMouseUp, .rightMouseUp]); item = i }
-    let l = m.menuLines; item!.button?.image = menuImage(l); item!.button?.setAccessibilityLabel("Usage Widget. " + l.map(\.spoken).joined(separator: ". ")); item!.button?.toolTip = l.map(\.spoken).joined(separator: "\n") }
+    let l = m.menuLines; item!.button?.image = menuImage(l); item!.button?.setAccessibilityLabel("Quartermaster. " + l.map(\.spoken).joined(separator: ". ")); item!.button?.toolTip = l.map(\.spoken).joined(separator: "\n") }
   @objc func click() { guard let b = item?.button else { return }
     if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true { menu().popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b); return }
     if popover.isShown { popover.close() } else { m.tick(); m.refresh(); popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); popover.contentViewController?.view.window?.makeKey() } } }

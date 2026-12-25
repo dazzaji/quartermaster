@@ -1,10 +1,10 @@
-"""Runs the real usage-check command with made-up claude and codex programs. USAGE_WIDGET_BIN is the program to test."""
+"""Runs the real usage-check command with made-up claude and codex programs. QUARTERMASTER_BIN is the program to test."""
 import calendar, concurrent.futures, json, os, re, stat, subprocess, tempfile, time, unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BIN = os.environ["USAGE_WIDGET_BIN"]
+BIN = os.environ["QUARTERMASTER_BIN"]
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 iso = lambda **k: (NOW + timedelta(**k)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -44,7 +44,7 @@ class Case(unittest.TestCase):
 
     def run_it(self, *args, **env):
         p = subprocess.run([BIN, "usage-check", *args], capture_output=True, text=True, timeout=60,
-                           env={"HOME": str(self.d), "PATH": "/usr/bin:/bin", "USAGE_WIDGET_HOME": str(self.home), "ANTHROPIC_API_KEY": "must not be passed on", **env})
+                           env={"HOME": str(self.d), "PATH": "/usr/bin:/bin", "QUARTERMASTER_HOME": str(self.home), "ANTHROPIC_API_KEY": "must not be passed on", **env})
         return p.returncode, p.stdout
 
     def check(self, *args, **env):
@@ -316,7 +316,7 @@ class Sprints(Case):
 
     def test_help_example_works(self):
         text = self.run_it("--help")[1]; example = re.search(r'usage-check (--add-sprint .*?--approved "[^"]*")', text, re.S)[1].replace("\\\n", " ")
-        p = subprocess.run(["/bin/sh", "-c", f'"{BIN}" usage-check {example}'], capture_output=True, text=True, env={"HOME": str(self.d), "PATH": "/usr/bin:/bin", "USAGE_WIDGET_HOME": str(self.home)}); self.assertEqual(p.returncode, 0, p.stdout + p.stderr); self.assertEqual(self.saved()["model_limits"], {"fable": 90})
+        p = subprocess.run(["/bin/sh", "-c", f'"{BIN}" usage-check {example}'], capture_output=True, text=True, env={"HOME": str(self.d), "PATH": "/usr/bin:/bin", "QUARTERMASTER_HOME": str(self.home)}); self.assertEqual(p.returncode, 0, p.stdout + p.stderr); self.assertEqual(self.saved()["model_limits"], {"fable": 90})
 
 
 if __name__ == "__main__": unittest.main()

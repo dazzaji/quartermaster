@@ -1,6 +1,6 @@
 # Your limits
 
-The app's Limits, Budget and Sprints pages set everything here. This page is for people and agents who want to know how it works, or who prefer to edit the file. It is `~/Library/Application Support/Usage Widget/usage-policy.json`.
+The app's Limits, Budget and Sprints pages set everything here. This page is for people and agents who want to know how it works, or who prefer to edit the file. It is `~/Library/Application Support/Quartermaster/usage-policy.json`.
 
 The app shows what is **left** in large numbers. Limits use the percentage **used**. A limit of 80 means stop when 20% is left.
 

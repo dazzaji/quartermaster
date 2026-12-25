@@ -1,6 +1,10 @@
-# Usage Widget
+<img src="docs/images/icon.png" alt="The Quartermaster icon: a key whose round handle is a gauge" width="112">
 
-A Mac app that shows how much of your weekly Claude and Codex allowance is left, and lets you set limits that your coding agents check before they start work.
+# Quartermaster
+
+**Your agents check here before they spend.**
+
+A quartermaster looks after the supplies, knows what is left and decides who gets what. This one is a Mac app that looks after your weekly Claude and Codex allowance. You see how much is left and set limits, and your coding agents check them before they start work.
 
 ![The app window](docs/images/usage.png)
 
@@ -21,7 +25,7 @@ There is nothing to download by hand and no App Store. Your own agent builds the
 1. **Open Claude Code or Codex and paste this:**
 
    ```text
-   Build and install Usage Widget from https://github.com/dazzaji/usage-widget. Read its AGENTS.md and follow it step by step. Tell me before anything needs my approval.
+   Build and install Quartermaster from https://github.com/dazzaji/quartermaster. Read its AGENTS.md and follow it step by step. Tell me before anything needs my approval.
    ```
 
 2. **Approve what it asks for.** It downloads this project, builds the app and puts it in Applications. If your Mac doesn't have Apple's free command line tools, a window from Apple asks to install them. Choose **Install** and tell your agent when it has finished. That can take a while.
@@ -31,7 +35,7 @@ There is nothing to download by hand and no App Store. Your own agent builds the
 
 It never needs an administrator password, an API key or permission to record your screen. It starts at each login, which you can turn off in Settings.
 
-**To update later,** tell your agent: `Update Usage Widget and check that it works.` Your limits and settings are kept.
+**To update later,** tell your agent: `Update Quartermaster and check that it works.` Your limits and settings are kept.
 
 ### If something goes wrong
 
@@ -40,16 +44,16 @@ It never needs an administrator password, an API key or permission to record you
 | Nothing at the top of the screen | Your menu bar may be full. Open the app and choose **Show It** on the Usage page. |
 | A dash, or "can't read" | Open Claude Code or Codex, sign in again, then choose **Check Now**. |
 | "Not found on this Mac" in Settings | That program isn't installed, or was installed later. Ask your agent to run `./install.sh` again. |
-| No alerts | System Settings > Notifications > Usage Widget. A Focus mode can hide them too. |
-| Anything else | Tell your agent: `Usage Widget isn't working. Follow "If something fails" in its AGENTS.md.` |
+| No alerts | System Settings > Notifications > Quartermaster. A Focus mode can hide them too. |
+| Anything else | Tell your agent: `Quartermaster isn't working. Follow "If something fails" in its AGENTS.md.` |
 
 ### Or build it yourself
 
 In Terminal:
 
 ```sh
-git clone https://github.com/dazzaji/usage-widget.git ~/usage-widget
-cd ~/usage-widget
+git clone https://github.com/dazzaji/quartermaster.git ~/quartermaster
+cd ~/quartermaster
 ./install.sh
 ```
 
@@ -158,7 +162,7 @@ On the Agents page, copy the setup prompt and paste it into Claude Code or Codex
 
 - You get an alert at 20% left and when a limit of your plan with Claude or OpenAI is reached.
 - The Reminders page warns you before something expires. Free Codex resets appear by themselves. Use **Add an Item** for anything else, such as a bonus credit.
-- If alerts never appear, a Focus mode may be hiding them. Allow Usage Widget in System Settings > Focus.
+- If alerts never appear, a Focus mode may be hiding them. Allow Quartermaster in System Settings > Focus.
 
 The **weekly reset** happens by itself. A **full reset** is one you choose to use before it expires. The app shows them separately, never uses one for you, and says when each number was reported.
 
@@ -168,7 +172,7 @@ A dash or "can't read" means there is no current reading. The app never shows an
 
 - The app asks the `claude` and `codex` programs on your Mac for their own usage reports: Claude Code's `/usage` command and Codex's `account/rateLimits/read` request. Those programs use their own sign-ins and contact their own services.
 - It never reads a saved login, a password or an API key, and it sends nothing anywhere else.
-- Your limits, dates, readings and list of checks stay in `~/Library/Application Support/Usage Widget`.
+- Your limits, dates, readings and list of checks stay in `~/Library/Application Support/Quartermaster`.
 
 ## Remove it
 

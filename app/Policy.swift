@@ -218,9 +218,9 @@ let commandFile = home + "/.local/bin/usage-check"
 /// Whether the usage-check command runs this copy of the app, with these limits.
 var commandReaches: Bool { guard let t = try? String(contentsOfFile: commandFile, encoding: .utf8), let me = Bundle.main.executablePath else { return false }
   func plain(_ s: String) -> String { s.replacingOccurrences(of: "/private/", with: "/") }
-  return plain(t).contains(plain(me) + "\"") && (separate ? plain(t).contains(plain(folder.path) + "\"") : !t.contains("export USAGE_WIDGET_HOME")) }
+  return plain(t).contains(plain(me) + "\"") && (separate ? plain(t).contains(plain(folder.path) + "\"") : !t.contains("export QUARTERMASTER_HOME")) }
 /// What agents run. A separate copy without its own command gives the long form, so a test agent reads the test copy's limits.
-var command: String { !separate || commandReaches ? "~/.local/bin/usage-check" : "USAGE_WIDGET_HOME='\(folder.path)' '\(Bundle.main.executablePath ?? "")' usage-check" }
+var command: String { !separate || commandReaches ? "~/.local/bin/usage-check" : "QUARTERMASTER_HOME='\(folder.path)' '\(Bundle.main.executablePath ?? "")' usage-check" }
 func setupPrompt(_ a: Agent) -> String {
   let claude = "\(command) --agent \"\(a.name)\" --check claude --model FULL_MODEL_NAME", codex = "\(command) --agent \"\(a.name)\" --check codex"
   return """

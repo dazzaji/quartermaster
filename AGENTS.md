@@ -1,6 +1,6 @@
 # Instructions for agents
 
-Usage Widget is a macOS app that shows the weekly Claude and Codex allowance left. Its `usage-check` command tells agents whether they may start new work under the owner's limits.
+Quartermaster is a macOS app that shows the weekly Claude and Codex allowance left. Its `usage-check` command tells agents whether they may start new work under the owner's limits.
 
 ## Install it for someone
 
@@ -8,7 +8,7 @@ They may never have used Terminal. Do the steps in order, run the commands yours
 
 1. **Check the Mac.** `sw_vers -productVersion` must be 15 or later. If it isn't, stop and tell them.
 2. **Check Apple's command line tools.** Run `xcode-select -p`. If it fails, run `xcode-select --install`, ask them to choose Install in the window that opens, and wait until they say it has finished. `git` needs these tools too, so do this first.
-3. **Get the code.** `git clone https://github.com/dazzaji/usage-widget.git ~/usage-widget && cd ~/usage-widget`. If that folder is already this project, run `git pull` in it instead.
+3. **Get the code.** `git clone https://github.com/dazzaji/quartermaster.git ~/quartermaster && cd ~/quartermaster`. If that folder is already this project, run `git pull` in it instead.
 4. **Tell them what will happen.** It builds an app on their Mac, puts it in Applications, adds the command `~/.local/bin/usage-check`, opens the app and starts it at each login. If they asked you to install it, go ahead.
 5. **Run `./install.sh`.** It takes a minute or two and ends with `Started.` It reaches outside this folder, so in a sandbox ask to run it outside. Don't work around the sandbox.
 6. **Check that it works.** Run `~/.local/bin/usage-check`, also outside a sandbox. It prints a line such as `Claude 57% of the week used, resets Mon Dec 28, 12:00 AM` for each program they have. "Not found" is normal for one they don't have. If a program needs signing in, ask them to do that.
@@ -18,7 +18,7 @@ They may never have used Terminal. Do the steps in order, run the commands yours
 
 **To update it:** in the project folder, `git pull && ./install.sh`, then step 6. Limits and settings are kept. If the folder is gone, start at step 3.
 
-**To remove it:** `./install.sh --uninstall`. Their settings stay in `~/Library/Application Support/Usage Widget`. Offer to remove the usage rule from your own instructions.
+**To remove it:** `./install.sh --uninstall`. Their settings stay in `~/Library/Application Support/Quartermaster`. Offer to remove the usage rule from your own instructions.
 
 ### If something fails
 

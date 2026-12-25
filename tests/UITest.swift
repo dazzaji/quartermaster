@@ -65,8 +65,9 @@ func uitest(_ a: App) {
       m.claude!.week.used = 45; t("the app gives the same answer as the command", !m.status.ok && m.status.title == "Claude work is on hold"); m.claude!.week.used = 29
       m.claude!.models[0].meter.used = 31; t("one model at its limit", m.status.ok && m.status.text.contains("Fable")); m.claude!.models[0].meter.used = 12
       m.codex!.credits = "4"; t("a changed credit balance is shown", m.creditsWaiting && !m.status.ok); m.acceptCredits(); t("and can be accepted", !m.creditsWaiting && m.status.ok)
-      for (i, p) in Page.allCases.enumerated() { press(90, 66 + CGFloat(i) * 35); t("the \(p.rawValue) page opens", s.page == p) }
-      press(90, 66 + 35); snap("limits")
+      let side: CGFloat = 115   // the first page in the sidebar, from the top
+      for (i, p) in Page.allCases.enumerated() { press(90, side + CGFloat(i) * 35); t("the \(p.rawValue) page opens", s.page == p) }
+      press(90, side + 35); snap("limits")
       // The plan's bars: seven across the page, 200 points tall.
       let left: CGFloat = 190 + 22 + 16, each = (w.contentView!.frame.width - left - 22 - 16 + 14) / 7; func x(_ d: Int) -> CGFloat { left + each * CGFloat(d) + (each - 14) / 2 }
       let base: CGFloat = 369
@@ -77,7 +78,7 @@ func uitest(_ a: App) {
       // The budget: 29% used by the third day, 6% of it today.
       let st = dayStarts(m.claude!.week.resets!); try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("history-claude.json"))
       for (h, u) in [(6.0, 4.0), (16, 9), (23, 11), (32, 17), (42, 22), (47.9, 23)] { remember("claude", st[0].addingTimeInterval(h * 3600), u) }; remember("claude", min(Date().addingTimeInterval(-60), st[2].addingTimeInterval(300)), 23);   // the app reads soon after a day begins, whatever the time is now
-      m.tick(); s.provider = "claude"; press(90, 66 + 2 * 35); snap("budget")
+      m.tick(); s.provider = "claude"; press(90, side + 2 * 35); snap("budget")
       let g = m.budget("claude")!; print(g); t("today and the past are told apart", g.day == 2 && g.past == [11, 12] && abs(g.today - 6) < 0.01); t("an even share", abs(g.days[2] - 77 / 5) < 0.01 && abs(g.days[6] - 77 / 5) < 0.01)
       func bars() -> [NSRect] { views(w.contentView!, Grab.Pad.self).map { p in var f = p.convert(p.bounds, to: nil); f.origin.y = w.contentView!.frame.height - f.maxY; return f }.sorted { $0.minX < $1.minX } }   // measured from the top
       let day = bars(); t("only today and later days can be dragged", day.count == 5 && day.allSatisfy { $0.height == 170 }); let bottom = day[0].maxY, top = 30.0

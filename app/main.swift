@@ -79,7 +79,7 @@ final class Model: ObservableObject {
     c.getNotificationSettings { s in DispatchQueue.main.async {
       self.alertsOff = s.authorizationStatus != .authorized
       guard s.authorizationStatus == .authorized else { return }   // nothing is marked as shown until it can be shown
-      if !self.saved.welcomed { self.saved.welcomed = true; self.post("Usage Widget alerts are on", "This is a test. You will get alerts here for deadlines and low usage.") }
+      if !self.saved.welcomed { self.saved.welcomed = true; self.post("Quartermaster alerts are on", "This is a test. You will get alerts here for deadlines and low usage.") }
       for a in dueAlerts(self.allItems, now: self.now, installed: self.saved.installed, shown: Set(self.saved.shown)) { self.post(a.title, a.body); self.saved.shown += a.ids }
       if let raw = self.rawPolicy { let l = sprints(raw); for a in sprintNews(l, told: self.saved.sprintsTold ?? []) { self.post(a.title, a.body) }; self.saved.sprintsTold = l.filter { $0.by != nil }.map(\.mark) }
       func level(_ kind: String, _ label: String, _ m: Meter?) { guard let m else { return }; var l = self.saved.levels[kind] ?? 0
@@ -160,7 +160,7 @@ struct Root: View { @ObservedObject var m: Model; let size: (CGSize) -> Void; le
         VStack(spacing: 7) { ForEach(m.showAll ? up : Array(up.prefix(4)), id: \.id) { i in item(i) }
           if m.undo != nil { HStack { Text("Marked as used").font(.system(size: 11.5)).foregroundStyle(dim); Spacer(); pill("Undo") { m.undoMark() } } }
           HStack { if up.count > 4 { Button { m.showAll.toggle() } label: { HStack { Text(m.showAll ? "Show fewer" : "\(up.count - 4) more").font(.system(size: 11)); Image(systemName: m.showAll ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .semibold)) }.foregroundStyle(dim).contentShape(Rectangle()) }.buttonStyle(.plain) }; Spacer(); pill("Reminders…", reminders) } } }
-      if m.alertsOff { Text("Alerts are off. Allow them in System Settings > Notifications > Usage Widget.").font(.system(size: 11)).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
+      if m.alertsOff { Text("Alerts are off. Allow them in System Settings > Notifications > Quartermaster.").font(.system(size: 11)).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true) }
     }.padding(15) }
   func item(_ i: Item) -> some View { HStack(spacing: 6) { Text(stamp(i.due, "MMM d")).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(dim).frame(width: 42, alignment: .leading)
       Text(i.name).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.95)).lineLimit(1); Spacer(minLength: 2); if i.canMark { pill("Mark used") { m.markUsed(i) } }
@@ -197,7 +197,7 @@ final class App: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
     center?.delegate = self
     panel = Panel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1); panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-    panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false; panel.title = "Usage Widget"; panel.appearance = NSAppearance(named: .darkAqua)
+    panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.hidesOnDeactivate = false; panel.isReleasedWhenClosed = false; panel.title = "Quartermaster"; panel.appearance = NSAppearance(named: .darkAqua)
     glass.material = .hudWindow; glass.blendingMode = .behindWindow; glass.state = .active
     let shade = NSView(); shade.wantsLayer = true; shade.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.38).cgColor
     let host = Host(rootView: Root(m: m, size: { [weak self] s in DispatchQueue.main.async { self?.size = s; self?.place() } }, toggle: { [weak self] in self?.toggle() }, menu: { [weak self] in self?.menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }, reminders: { [weak self] in self?.remind() })); host.sizingOptions = []
@@ -230,11 +230,11 @@ final class App: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelega
   func toggle() { m.saved.expanded.toggle(); if !m.saved.expanded { m.showAll = false }; m.save() }
   func menu() -> NSMenu { let n = NSMenu(); n.autoenablesItems = false
     func add(_ t: String, _ s: Selector) { let i = NSMenuItem(title: t, action: s, keyEquivalent: ""); i.target = self; n.addItem(i) }
-    add("Open Usage Widget", #selector(openApp)); n.addItem(.separator()); add("Check Now", #selector(check)); if m.claudeStopped { add("Resume Claude Checks", #selector(resume)) }; add(m.saved.expanded ? "Show Less" : "Show Details", #selector(flip)); add("Reminders…", #selector(remind)); add("Send a Test Alert", #selector(test)); n.addItem(.separator()); add(m.atLogin ? "Quit Until Next Login" : "Quit", #selector(quit)); return n }
+    add("Open Quartermaster", #selector(openApp)); n.addItem(.separator()); add("Check Now", #selector(check)); if m.claudeStopped { add("Resume Claude Checks", #selector(resume)) }; add(m.saved.expanded ? "Show Less" : "Show Details", #selector(flip)); add("Reminders…", #selector(remind)); add("Send a Test Alert", #selector(test)); n.addItem(.separator()); add(m.atLogin ? "Quit Until Next Login" : "Quit", #selector(quit)); return n }
   @objc func check() { m.refresh(fresh: true) }; @objc func flip() { toggle() }; @objc func quit() { NSApp.terminate(nil) }; @objc func openApp() { main.show(m, nil) }
   @objc func resume() { m.resumeClaude(); m.refresh(fresh: true) }
   @objc func remind() { main.show(m, .reminders) }
-  @objc func test() { m.post("Usage Widget test alert", "Alerts are working.") }
+  @objc func test() { m.post("Quartermaster test alert", "Alerts are working.") }
   func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler h: @escaping (UNNotificationPresentationOptions) -> Void) { h([.banner, .sound, .list]) }
 }
 

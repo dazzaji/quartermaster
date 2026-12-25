@@ -2,7 +2,7 @@
 # Runs every test on separate copies, with made-up numbers and no alerts. Pictures are saved in the folder it prints.
 set -u
 cd "$(dirname "$0")"; T=$(mktemp -d); BAD=0; export TEST_DATES="$PWD/test-dates.json"
-echo "Working in $T"
+echo "Working in $T"; cp ../app/icon.icns "$T/"
 ./test_install.sh > "$T/install.txt" 2>&1 & INSTALL=$!
 swiftc -D UITEST -swift-version 5 -o "$T/widget" ../app/Core.swift ../app/Policy.swift ../app/Budget.swift ../app/Reminders.swift ../app/Window.swift ../app/MenuBar.swift ../app/Sprints.swift SelfTest.swift UITest.swift ../app/main.swift || exit 1
 one() { # name, seconds allowed, arguments. Each has its own folder, with dates a few days from now.
@@ -14,8 +14,8 @@ for r, (n, h, m) in zip(rows, ((3, 23, 59), (12, 16, 0), (17, 23, 59), (75, 23, 
     r["due"] = (day + datetime.timedelta(days=n)).replace(hour=h, minute=m, second=0).isoformat()
 json.dump(rows, open(sys.argv[2], "w"))
 P
-  HOME="$H" USAGE_WIDGET_HOME="$H" SHOTS="$H/shots" perl -e 'alarm shift; exec @ARGV' "$S" "$T/widget" "$@" > "$T/$N.txt" 2>&1; echo "exit $?" >> "$T/$N.txt"; }
-(USAGE_WIDGET_BIN="$T/widget" python3 test_usage_check.py > "$T/checker.txt" 2>&1; echo "exit $?" >> "$T/checker.txt") &
+  HOME="$H" QUARTERMASTER_HOME="$H" SHOTS="$H/shots" perl -e 'alarm shift; exec @ARGV' "$S" "$T/widget" "$@" > "$T/$N.txt" 2>&1; echo "exit $?" >> "$T/$N.txt"; }
+(QUARTERMASTER_BIN="$T/widget" python3 test_usage_check.py > "$T/checker.txt" 2>&1; echo "exit $?" >> "$T/checker.txt") &
 for P in read alerts asleep budget; do one "$P" 90 --selftest "$P" & done
 for P in clicks states reminders window; do one "$P" 90 "$P" --background & done
 wait "$INSTALL"; echo "exit $?" >> "$T/install.txt"; wait

@@ -5,9 +5,9 @@ import Foundation
 private let environment = ProcessInfo.processInfo.environment
 let home = environment["HOME"] ?? NSHomeDirectory()
 /// A copy given its own folder is kept apart: it never alerts and never starts at login.
-let separate = environment["USAGE_WIDGET_HOME"] != nil
+let separate = environment["QUARTERMASTER_HOME"] != nil
 /// Your limits, dates and settings.
-let folder = URL(fileURLWithPath: environment["USAGE_WIDGET_HOME"] ?? home + "/Library/Application Support/Usage Widget")
+let folder = URL(fileURLWithPath: environment["QUARTERMASTER_HOME"] ?? home + "/Library/Application Support/Quartermaster")
 let dataDir = folder.appendingPathComponent("data"), quiet = dataDir.appendingPathComponent("empty")
 
 // MARK: Readings
@@ -124,7 +124,7 @@ func readClaude(cwd: URL) throws -> ClaudeReading {
 }
 func readCodex(cwd: URL) throws -> CodexReading {
   guard let t = tool("codex") else { throw ReadError.other("Codex was not found on this Mac.") }
-  let msg = [#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"usage-widget","version":"1"}}}"#, #"{"method":"initialized"}"#, #"{"id":2,"method":"account/rateLimits/read","params":{}}"#].joined(separator: "\n") + "\n"
+  let msg = [#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"quartermaster","version":"1"}}}"#, #"{"method":"initialized"}"#, #"{"id":2,"method":"account/rateLimits/read","params":{}}"#].joined(separator: "\n") + "\n"
   let r = try run(t, ["app-server"], input: msg, timeout: 20, cwd: cwd) { d in
     d.split(separator: 10, omittingEmptySubsequences: true).contains { ((try? JSONSerialization.jsonObject(with: Data($0))) as? [String: Any])?["id"] as? Int == 2 } }
   return try parseCodex(r.out, now: Date())
