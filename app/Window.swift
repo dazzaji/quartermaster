@@ -244,7 +244,7 @@ extension Model {
   var capList: [(String, [String: Double])] { ((rawPolicy?["task_caps"] as? [String: Any]) ?? [:]).map { ($0.key, (($0.value as? [String: Any]) ?? [:]).compactMapValues(num)) }.sorted { $0.0 < $1.0 } }
   var anyAgent: Bool { checks.contains { c in agents.contains { $0.name == c.agent } } }
   func payable(_ p: String) -> Bool { p == "claude" ? claudeNow?.extra == true : codexNow?.hasCredits == true }
-  var creditsWaiting: Bool { guard basePolicy?.paid != true, let x = codexNow else { return false }; return (try? creditsChanged(x.credits)) ?? true }
+  var creditsWaiting: Bool { guard basePolicy?.paid != true, let x = codexNow else { return false }; do { return try creditsChanged(x.credits) ?? false } catch { return true } }
   /// Paid usage goes back to blocked by itself, so it can't be left on by mistake.
   func allowPaid(_ on: Bool) { change { $0["paid_usage_until_utc"] = on ? ISO8601DateFormatter().string(from: Date().addingTimeInterval(86400)) : nil } }
   func askPaid() { let a = NSAlert(); a.alertStyle = .warning; a.messageText = "Allow paid usage for 24 hours?"

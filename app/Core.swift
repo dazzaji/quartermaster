@@ -118,7 +118,7 @@ func parseCodex(_ data: Data, now: Date) throws -> CodexReading {
     let rc = r["rateLimitResetCredits"] as? [String: Any]
     let live = (rc?["credits"] as? [[String: Any]] ?? []).filter { $0["status"] as? String == "available" }.compactMap { $0["expiresAt"] as? Double }.filter { $0 > now.timeIntervalSince1970 }
     return CodexReading(at: now, week: week, short: short, resets: rc?["availableCount"] as? Int ?? live.count, resetExpires: live.min().map { Date(timeIntervalSince1970: $0) },
-                        credits: (l["credits"] as? [String: Any])?["balance"].flatMap { $0 is NSNull ? nil : "\($0)" })
+                        credits: (l["credits"] as? [String: Any]).flatMap { c in c["balance"].flatMap { $0 is NSNull ? nil : "\($0)" } ?? (flag(c["hasCredits"]) == true ? "unknown" : flag(c["hasCredits"]) == false ? "0" : nil) })
   }
   throw ReadError.other("Codex gave no answer.")
 }

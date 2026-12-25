@@ -43,7 +43,7 @@ class Case(unittest.TestCase):
 
     def codex(self, week=30, credits="100", short=None, day=3):
         limits = {"primary": {"usedPercent": week, "windowDurationMins": 10080, "resetsAt": time.time() + (7.5 - day) * 86400},
-                  "secondary": short and {"usedPercent": short, "windowDurationMins": 300}, "credits": {"balance": credits}}
+                  "secondary": short and {"usedPercent": short, "windowDurationMins": 300}, "credits": credits if isinstance(credits, dict) or credits is None else {"hasCredits": credits != "0", "unlimited": False, "balance": credits}}
         (self.d / "codex-answer").write_text(json.dumps({"id": 2, "result": {"rateLimits": limits}}) + "\n")
 
     def run_it(self, *args, **env):
@@ -135,6 +135,20 @@ class Checks(Case):
         self.assertEqual(self.check("codex")[0], "hold")
         self.assertEqual(self.run_it("--accept-credits")[0], 0); self.assertEqual(self.check("codex")[0], "ok")
 
+    def test_every_codex_answer_says_whether_credits_changed(self):
+        ask = lambda: self.check("codex")[0]
+        self.assertEqual(ask(), "ok"); self.assertIs(self.answer["credits_changed"], False)
+        self.codex(week=59); self.assertEqual(ask(), "hold"); self.assertIs(self.answer["credits_changed"], False); self.assertIs(self.answer["may_finish_current_work"], True)
+        self.codex(week=59, credits="90"); self.assertEqual(ask(), "hold"); self.assertIs(self.answer["credits_changed"], True); self.assertIn("credit balance changed", self.answer["why"]); self.assertIs(self.answer["may_finish_current_work"], False)
+        self.policy(paid_usage_until_utc=iso(hours=1)); self.codex(credits="90"); self.assertEqual(ask(), "ok"); self.assertIs(self.answer["credits_changed"], True)
+
+    def test_a_credit_balance_that_cannot_be_read_holds(self):
+        self.codex(credits=None); self.assertEqual(self.check("codex")[0], "ok"); self.assertNotIn("credits_changed", self.answer)   # this account has never had one
+        self.codex(credits={"hasCredits": True, "unlimited": False, "balance": None}); self.assertEqual(self.check("codex")[0], "hold")
+        self.codex(credits={"hasCredits": False, "unlimited": False, "balance": None}); self.assertEqual(self.check("codex")[0], "ok"); self.assertIs(self.answer["credits_changed"], False)
+        self.codex(credits=None); v, why = self.check("codex"); self.assertEqual(v, "hold"); self.assertIn("can't be ruled out", why)
+        self.codex(credits="5"); self.assertEqual(self.check("codex")[0], "hold"); self.assertIs(self.answer["credits_changed"], True)
+
     def test_set(self):
         self.policy(task_caps={"a": {"claude": 40}}, note="kept")
         self.assertEqual(self.run_it("--set", "claude=70")[0], 0)
@@ -224,7 +238,7 @@ class Checks(Case):
         self.file.unlink(); self.assertEqual(self.run_it("--init")[0], 0); self.assertEqual(self.check("codex")[0], "ok"); self.assertEqual(self.answer["limit"], 80)
 
     def test_secrets_are_not_printed_or_passed(self):
-        code, out = self.run_it("--check", "codex"); self.assertNotIn("credit", out); self.assertNotIn("100", out)
+        self.codex(credits="98765"); code, out = self.run_it("--check", "codex"); self.assertIn("credits_changed", out); self.assertNotIn("98765", out)
         self.policy(paid_usage_until_utc=iso(hours=1)); self.assertEqual(self.check("claude", "--model", "opus", ANTHROPIC_API_KEY="must not be passed on")[0], "ok")  # the fake claude fails if it is given an API key
 
     def test_paid_extra_usage_holds(self):

@@ -208,10 +208,13 @@ func paidRisk(_ provider: String, extra: Bool?, keys: [String: String] = [:], _ 
     case true?: return ("Claude's paid extra usage is on, and the owner has not allowed paid usage. Stop and tell the owner. They can turn it off in Claude's settings, under Usage", true)
     case nil: return ("can't confirm that Claude's paid extra usage is off. Try again in a few minutes, then tell the owner", false) } }
 
-/// Remembers the first Codex credit balance it sees. Any change holds Codex work until the owner accepts it.
-func creditsChanged(_ balance: String?, accept: Bool = false) throws -> Bool {
-  guard let balance else { return false }; let f = dataDir.appendingPathComponent("codex-credits.json")
-  if !accept, FileManager.default.fileExists(atPath: f.path) {
+/// Remembers the first Codex credit balance it sees. Any change holds Codex work until the owner accepts it. Nil when Codex has never reported one.
+/// A balance that was there before and is now missing can't be checked, so that is a problem and not a "no".
+func creditsChanged(_ balance: String?, accept: Bool = false) throws -> Bool? {
+  let f = dataDir.appendingPathComponent("codex-credits.json"), known = FileManager.default.fileExists(atPath: f.path)
+  guard let balance else { if known { throw Problem("Codex did not report your credit balance, so a change can't be ruled out") }; return nil }
+  if balance == "unknown" { throw Problem("Codex says there are credits but not how many, so a change can't be ruled out") }
+  if !accept, known {
     guard let d = try? Data(contentsOf: f), let k = try? JSONDecoder().decode([String: String].self, from: d)["accepted"] else { throw Problem("the saved Codex credit balance can't be read") }
     return k != balance }
   try JSONEncoder().encode(["accepted": balance]).write(to: f, options: .atomic); return false }
@@ -355,7 +358,7 @@ func usageCheck(_ args: [String]) -> Int32 {
       func note(_ v: Verdict) { record(Check(at: Date(), agent: who, provider: c, task: task, ok: v.ok, used: v.used, limit: v.limit, why: v.why, model: o["--model"])) }
       do {
         let raw = try readPolicy(); _ = try effective(raw, task: task)
-        var v: Verdict, reading: [String: Any], at: Date, p: Policy, words: Set<String> = [], extra: Bool?
+        var v: Verdict, reading: [String: Any], at: Date, p: Policy, words: Set<String> = [], extra: Bool?, credits: Bool?
         if c == "claude" { let r = try claudeReading(fresh: fresh); at = r.at; extra = r.extra
           p = try effective(raw, task: task, resets: r.week.resets.map { [c: $0] } ?? [:])
           p.keepToBudget(c, r.week, points(c), now: Date())
@@ -367,14 +370,15 @@ func usageCheck(_ args: [String]) -> Int32 {
           p = try effective(raw, task: task, resets: r.week.resets.map { [c: $0] } ?? [:])
           p.keepToBudget(c, r.week, points(c), now: Date())
           v = verdict("Codex", week: r.week.used, session: r.short?.used, own: p.limits[c]!, payable: r.hasCredits, p)
-          if v.ok, !p.paid, try creditsChanged(r.credits) { v.ok = false; v.finish = false; v.why = "the Codex credit balance changed. The owner should look into it, then accept it in the app" }
+          let changed: Bool?; do { changed = try creditsChanged(r.credits) } catch { if !p.paid { throw error }; changed = nil }; credits = changed
+          if !p.paid, changed == true { v.ok = false; v.finish = false; v.limit = nil; v.why = "the Codex credit balance changed. The owner should look into it, then accept it in the app" }
           reading = ["weekly": tidy(r.week.used)]; if let s = r.short { reading["session"] = tidy(s.used) }; if let x = r.week.resets { reading["resets"] = ISO8601DateFormatter().string(from: x) } }
         if let x = paidRisk(c, extra: extra, keys: ProcessInfo.processInfo.environment, p), v.ok || x.sure { v = Verdict(ok: false, why: x.why, used: v.used, limit: nil, finish: !x.sure) }
         if !v.ok, p.byBudget.contains(c), v.limit == p.limits[c] { v.why += ". That is today’s budget" }
         note(v)
         var d: [String: Any] = ["verdict": v.ok ? "ok" : "hold", "why": v.why, "seconds_old": Int(Date().timeIntervalSince(at)), "reading": reading, "limit": tidy(p.limits[c]!), "limits_on": p.enabled, "paid_usage_allowed": p.paid, "policy": p.status.hasPrefix("exception until") && !p.freed.contains(c) && (c != "claude" || p.freedModels.isDisjoint(with: words)) ? "general, because the exception for \(task ?? "") does not cover \(c)" : p.status]
         if !v.ok { d["may_finish_current_work"] = v.finish }; if let t = task { d["task"] = t; if t != asked { d["asked_for"] = asked }; if let s = sprints(raw).first(where: { $0.name == t }), !s.about.isEmpty { d["task_description"] = s.about } }
-        if let n = p.day[c] { d["day_of_week_plan"] = n }
+        if let n = p.day[c] { d["day_of_week_plan"] = n }; if let x = credits { d["credits_changed"] = x }
         out(d); return v.ok ? 0 : 3
       } catch { note(Verdict(ok: false, why: explain(error, c))); throw error } }
     if task != nil { return wrong("--task goes with --check or --policy") }

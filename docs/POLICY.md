@@ -106,7 +106,7 @@ Paid usage is blocked unless you allow it. While it is blocked, a check answers 
 
 To allow it, turn off **Block paid usage** on the Limits page. It lasts 24 hours, then paid usage is blocked again. The file holds this as `paid_usage_until_utc`. Your own limits still apply, so agents work past your allowance only if you also turn off **Use my limits**. The app alerts you when paid usage is allowed, when extra usage is on and when your credits change.
 
-The first Codex check remembers your credit balance. If the balance changes later, Codex checks answer `hold` until you accept the new one in the app or run `usage-check --accept-credits`. If Codex reports no balance, this does nothing.
+The first Codex check remembers your credit balance. If the balance changes later, Codex checks answer `hold` until you accept the new one in the app or run `usage-check --accept-credits`. Every Codex answer says `credits_changed`, true or false, even when it is a `hold` for another reason. An account that has never had a balance leaves it out. If a balance was there before and Codex stops reporting it, that is a `hold`.
 
 If a Claude check ever reports a cost, Claude checks stop until you choose Resume Claude Checks in the app or run `usage-check --resume-claude`. Update Claude Code first.
 
