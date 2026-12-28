@@ -61,12 +61,13 @@ func groups(_ pattern: String, _ s: String) -> [[String?]] {
   let re = try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines, .caseInsensitive]); let ns = s as NSString
   return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { m in (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? nil : ns.substring(with: m.range(at: $0)) } } }
 
-/// "Dec 28 at 12am (America/Los_Angeles)" or "3:24pm (…)" -> the next such moment.
+/// "Dec 28 at 12am (America/Los_Angeles)" or "3:24pm (…)" -> the next such moment. A date in another year comes with it: "Jan 4, 2027 at 12am (…)".
 func parseReset(_ s: String, now: Date) -> Date? {
-  guard let g = groups(#"(?:([A-Z][a-z]{2}) (\d{1,2}),? at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?"#, s).first, let h = Int(g[3]!) else { return nil }
-  var c = Calendar(identifier: .gregorian); if let z = g[6], let tz = TimeZone(identifier: z) { c.timeZone = tz }
-  var d = DateComponents(); d.hour = h % 12 + (g[5]!.lowercased() == "pm" ? 12 : 0); d.minute = Int(g[4] ?? "0")
-  if let m = g[1], let i = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].firstIndex(of: m.lowercased()) { d.month = i + 1; d.day = Int(g[2]!) }
+  guard let g = groups(#"(?:([A-Z][a-z]{2}) (\d{1,2})(?:,? (\d{4}))?,? at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?: \(([^)]+)\))?"#, s).first, let h = Int(g[4]!) else { return nil }
+  var c = Calendar(identifier: .gregorian); if let z = g[7], let tz = TimeZone(identifier: z) { c.timeZone = tz }
+  var d = DateComponents(); d.hour = h % 12 + (g[6]!.lowercased() == "pm" ? 12 : 0); d.minute = Int(g[5] ?? "0")
+  if let m = g[1], let i = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].firstIndex(of: m.lowercased()) { d.month = i + 1; d.day = Int(g[2]!)
+    if let y = g[3] { d.year = Int(y); return c.date(from: d) } }
   return c.nextDate(after: now.addingTimeInterval(-3600), matching: d, matchingPolicy: .nextTime)
 }
 

@@ -16,6 +16,8 @@ func selftest(_ part: String?) -> Bool {
   let many = try! parseClaude(json: cj(two), stderr: "", now: now), plain = try! parseClaude(json: cj("Current week (all models): 10% used"), stderr: "", now: now)
   t("Any model limits Claude reports", many.models.map(\.name) == ["Sonnet", "Opus"] && many.models.map(\.meter.used) == [20, 30] && many.session?.used == 5 && plain.models.isEmpty)
   t("Reset across new year", parseReset("Jan 4 at 3:30pm (America/Los_Angeles)", now: d("2026-12-30T10:00:00")) == d("2027-01-04T15:30:00"))
+  t("Reset with its year", parseReset("Jan 4, 2027 at 12am (America/Los_Angeles)", now: d("2026-12-28T00:12:00")) == d("2027-01-04T00:00:00"))
+  t("Report with a year in it", (try? parseClaude(json: cj("Current week (all models): 0% used · resets Jan 4, 2027 at 12am (America/Los_Angeles)"), stderr: "", now: d("2026-12-28T00:12:00")))?.week.resets == d("2027-01-04T00:00:00"))
   func fails(_ data: Data, _ err: String = "") -> String { do { _ = try parseClaude(json: data, stderr: err, now: now); return "none" } catch ReadError.signIn { return "signIn" } catch ReadError.spent { return "spent" } catch { return "other" } }
   func ex(_ s: String) -> Bool? { usageReport(Data(s.utf8))?.extra }; let ms = now.timeIntervalSince1970 * 1000 - 60000
   func report(_ x: String) -> String { #"{"oauthAccount":{"accountUuid":"a"},"cachedUsageUtilization":{"fetchedAtMs":\#(ms),"accountUuid":"a","utilization":{"extra_usage":\#(x)}}}"# }
